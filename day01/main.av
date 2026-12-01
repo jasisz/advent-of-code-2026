@@ -1,103 +1,80 @@
 module Day01
     intent =
         "Advent of Code 2026, day 1: Dusty Shed."
-        "Multiplies together the three container IDs that appear most often."
-    exposes [solve, main]
+        "Ranks container IDs by how often they appear and multiplies the extremes."
+    exposes [tally, rankByFrequency, product, solve, main]
     effects [Args.get, Disk.readText, Console.print]
 
-fn countIds(lines: List<String>, acc: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+decision RankByMapOrder
+    date = "2026-12-01"
+    reason =
+        "Aver has no sort builtin, and an insertion sort is the kind of code that needs its own tests."
+        "A Map iterates sorted by key on every backend, so keying each ID by (count, id) ranks it for free."
+        "The (count, id) key also breaks ties by ID, deterministically."
+    chosen = "MapKeyOrder"
+    rejected = ["InsertionSort"]
+    impacts = [rankByFrequency]
+
+record Answer
+    mostCommon: Int
+    leastCommon: Int
+
+fn tally(lines: List<String>, counts: Map<Int, Int>) -> Result<Map<Int, Int>, String>
     ? "Counts how many times each ID occurs, skipping blank lines."
     match lines
-        [] -> Result.Ok(acc)
-        [line, ..rest] -> countLine(String.trim(line), rest, acc)
+        [] -> Result.Ok(counts)
+        [line, ..rest] -> tallyLine(String.trim(line), rest, counts)
 
-verify countIds
-    countIds(["1", "2", "1", ""], {}) => Result.Ok({1 => 2, 2 => 1})
-    countIds(["x"], {}) => Result.Err("cannot parse 'x' as an ID")
+verify tally
+    tally([], {}) => Result.Ok({})
+    tally(["57", "43", "57", ""], {}) => Result.Ok({43 => 1, 57 => 2})
+    tally(["57", "crate"], {}) => Result.Err("not an ID: 'crate'")
 
-fn countLine(line: String, rest: List<String>, acc: Map<Int, Int>) -> Result<Map<Int, Int>, String>
-    ? "Adds one trimmed line to the tally and continues with the rest."
+fn tallyLine(line: String, rest: List<String>, counts: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+    ? "Adds one trimmed line to the counts, then carries on with the rest."
     match line
-        "" -> countIds(rest, acc)
+        "" -> tally(rest, counts)
         _ -> match Int.fromString(line)
-            Result.Ok(id) -> countIds(rest, Map.set(acc, id, Option.withDefault(Map.get(acc, id), 0) + 1))
-            Result.Err(_) -> Result.Err("cannot parse '{line}' as an ID")
+            Result.Ok(id) -> tally(rest, Map.set(counts, id, Option.withDefault(Map.get(counts, id), 0) + 1))
+            Result.Err(_) -> Result.Err("not an ID: '{line}'")
 
-verify countLine
-    countLine("", [], {}) => Result.Ok({})
-    countLine("7", ["7"], {}) => Result.Ok({7 => 2})
+verify tallyLine
+    tallyLine("", [], {7 => 1}) => Result.Ok({7 => 1})
+    tallyLine("7", ["7"], {}) => Result.Ok({7 => 2})
+    tallyLine("?!", [], {}) => Result.Err("not an ID: '?!'")
 
-fn occurrences(entry: Tuple<Int, Int>) -> Int
-    ? "The count half of an (id, count) entry."
-    match entry
-        (_, n) -> n
-
-verify occurrences
-    occurrences((57, 6)) => 6
-
-fn idOf(entry: Tuple<Int, Int>) -> Int
-    ? "The ID half of an (id, count) entry."
-    match entry
-        (id, _) -> id
-
-verify idOf
-    idOf((57, 6)) => 57
-
-fn insertRanked(entry: Tuple<Int, Int>, ranked: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
-    ? "Inserts an entry into a list kept sorted by count, most common first."
-    match ranked
-        [] -> [entry]
-        [top, ..rest] -> match occurrences(entry) > occurrences(top)
-            true -> List.prepend(entry, ranked)
-            false -> List.prepend(top, insertRanked(entry, rest))
-
-verify insertRanked
-    insertRanked((1, 5), [(2, 9), (3, 1)]) => [(2, 9), (1, 5), (3, 1)]
-    insertRanked((1, 5), []) => [(1, 5)]
-
-fn rankAll(entries: List<Tuple<Int, Int>>, ranked: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
-    ? "Sorts all entries by count, most common first."
+fn rankByFrequency(entries: List<Tuple<Int, Int>>, ranking: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    ? "Re-keys each (id, count) entry as (count, id), so the map's own order is the ranking."
     match entries
-        [] -> ranked
-        [entry, ..rest] -> rankAll(rest, insertRanked(entry, ranked))
+        [] -> ranking
+        [(id, count), ..rest] -> rankByFrequency(rest, Map.set(ranking, (count, id), id))
 
-verify rankAll
-    rankAll([(1, 1), (2, 3), (3, 2)], []) => [(2, 3), (3, 2), (1, 1)]
+verify rankByFrequency
+    rankByFrequency([], {}) => {}
+    Map.values(rankByFrequency([(43, 5), (55, 1), (57, 6)], {})) => [55, 43, 57]
 
-fn productOfIds(entries: List<Tuple<Int, Int>>) -> Int
-    ? "Multiplies together the IDs of the given entries."
-    match entries
-        [] -> 1
-        [entry, ..rest] -> idOf(entry) * productOfIds(rest)
+fn product(ids: List<Int>, acc: Int) -> Int
+    ? "Multiplies the IDs together."
+    match ids
+        [] -> acc
+        [id, ..rest] -> product(rest, acc * id)
 
-verify productOfIds
-    productOfIds([(57, 6), (43, 5), (76, 4)]) => 186276
+verify product
+    product([], 1) => 1
+    product([57, 43, 76], 1) => 186276
 
-fn rankInput(text: String) -> Result<List<Tuple<Int, Int>>, String>
-    ? "All (id, count) entries of the input, most common first."
-    counts = countIds(String.split(text, "\n"), {})?
-    Result.Ok(rankAll(Map.entries(counts), []))
-
-verify rankInput
-    rankInput("5\n7\n7\n") => Result.Ok([(7, 2), (5, 1)])
-    rankInput("x\n") => Result.Err("cannot parse 'x' as an ID")
-
-fn solve(text: String) -> Result<Int, String>
-    ? "Part 1: the product of the three most common IDs."
-    Result.Ok(productOfIds(List.take(rankInput(text)?, 3)))
+fn solve(text: String) -> Result<Answer, String>
+    ? "Part 1 multiplies the three most common IDs, part 2 the three least common."
+    counts = tally(String.split(text, "\n"), {})?
+    leastFirst = Map.values(rankByFrequency(Map.entries(counts), {}))
+    Result.Ok(Answer(mostCommon = product(List.take(List.reverse(leastFirst), 3), 1), leastCommon = product(List.take(leastFirst, 3), 1)))
 
 verify solve
-    solve("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(186276)
-
-fn solve2(text: String) -> Result<Int, String>
-    ? "Part 2: the product of the three least common IDs."
-    Result.Ok(productOfIds(List.take(List.reverse(rankInput(text)?), 3)))
-
-verify solve2
-    solve2("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(193050)
+    solve("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(Answer(mostCommon = 186276, leastCommon = 193050))
+    solve("57\nsnow\n") => Result.Err("not an ID: 'snow'")
 
 fn inputPath(args: List<String>) -> String
-    ? "The first CLI argument, or input.txt next to the working directory."
+    ? "The first CLI argument, or input.txt."
     match args
         [] -> "input.txt"
         [path, .._] -> path
@@ -106,15 +83,9 @@ verify inputPath
     inputPath([]) => "input.txt"
     inputPath(["example.txt"]) => "example.txt"
 
-fn run() -> Result<Unit, String>
-    ? "Reads the puzzle input and prints the answer."
-    ! [Args.get, Disk.readText, Console.print]
-    text = Disk.readText(inputPath(Args.get()))?
-    part1 = solve(text)?
-    part2 = solve2(text)?
-    Console.print("Part 1: {part1}")
-    Result.Ok(Console.print("Part 2: {part2}"))
-
 fn main() -> Result<Unit, String>
+    ? "Reads the puzzle input and prints both answers."
     ! [Args.get, Disk.readText, Console.print]
-    run()
+    answer = solve(Disk.readText(inputPath(Args.get()))?)?
+    Console.print("Part 1: {answer.mostCommon}")
+    Result.Ok(Console.print("Part 2: {answer.leastCommon}"))
