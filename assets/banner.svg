@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 260" width="800" height="260" role="img" aria-label="Advent of Code 2026 in Aver">
+  <title>Advent of Code 2026 in Aver</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1222"/>
+      <stop offset="1" stop-color="#16213a"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#fbbf24" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="card"><rect width="800" height="260" rx="18"/></clipPath>
+  </defs>
+  <style>
+    .snow circle { fill: #e2e8f0; animation: fall linear infinite; }
+    @keyframes fall {
+      from { transform: translate(0, -20px); }
+      50%  { transform: translate(8px, 130px); }
+      to   { transform: translate(0, 290px); }
+    }
+    .bulb { animation: twinkle 1.8s ease-in-out infinite; }
+    @keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+    .halo { animation: pulse 2.4s ease-in-out infinite; transform-origin: 150px 44px; }
+    @keyframes pulse { 0%, 100% { transform: scale(0.8); opacity: 0.6; } 50% { transform: scale(1.25); opacity: 1; } }
+    .garland { stroke-dasharray: 2 10; animation: march 1.2s linear infinite; }
+    @keyframes march { to { stroke-dashoffset: -24; } }
+    .mark { animation: blink 4s ease-in-out infinite; }
+    @keyframes blink { 0%, 88%, 100% { opacity: 1; } 92% { opacity: 0.35; } }
+    .draw { stroke-dasharray: 900; stroke-dashoffset: 900; animation: draw 2.2s ease-out forwards; }
+    @keyframes draw { to { stroke-dashoffset: 0; } }
+  </style>
+
+  <g clip-path="url(#card)">
+    <rect width="800" height="260" fill="url(#sky)"/>
+
+    <!-- snow, behind everything -->
+    <g class="snow">
+      <circle cx="30"  cy="0" r="2"   style="animation-duration:9s;  animation-delay:-1s"/>
+      <circle cx="75"  cy="0" r="1.5" style="animation-duration:11s; animation-delay:-6s"/>
+      <circle cx="120" cy="0" r="2.5" style="animation-duration:8s;  animation-delay:-3s"/>
+      <circle cx="190" cy="0" r="1.5" style="animation-duration:12s; animation-delay:-8s"/>
+      <circle cx="240" cy="0" r="2"   style="animation-duration:10s; animation-delay:-2s"/>
+      <circle cx="285" cy="0" r="1.5" style="animation-duration:9s;  animation-delay:-5s"/>
+      <circle cx="330" cy="0" r="2"   style="animation-duration:13s; animation-delay:-9s"/>
+      <circle cx="380" cy="0" r="1.5" style="animation-duration:10s; animation-delay:-4s"/>
+      <circle cx="425" cy="0" r="2.5" style="animation-duration:11s; animation-delay:-7s"/>
+      <circle cx="470" cy="0" r="1.5" style="animation-duration:8s;  animation-delay:-2s"/>
+      <circle cx="515" cy="0" r="2"   style="animation-duration:12s; animation-delay:-10s"/>
+      <circle cx="560" cy="0" r="1.5" style="animation-duration:9s;  animation-delay:-6s"/>
+      <circle cx="605" cy="0" r="2"   style="animation-duration:10s; animation-delay:-1s"/>
+      <circle cx="650" cy="0" r="2.5" style="animation-duration:13s; animation-delay:-5s"/>
+      <circle cx="695" cy="0" r="1.5" style="animation-duration:11s; animation-delay:-8s"/>
+      <circle cx="740" cy="0" r="2"   style="animation-duration:9s;  animation-delay:-3s"/>
+      <circle cx="780" cy="0" r="1.5" style="animation-duration:12s; animation-delay:-7s"/>
+      <circle cx="55"  cy="0" r="1"   style="animation-duration:14s; animation-delay:-11s"/>
+      <circle cx="350" cy="0" r="1"   style="animation-duration:14s; animation-delay:-4s"/>
+      <circle cx="590" cy="0" r="1"   style="animation-duration:14s; animation-delay:-12s"/>
+    </g>
+
+    <!-- ground -->
+    <path d="M0 232 Q 200 218 400 230 T 800 226 V 260 H 0 Z" fill="#1e293b"/>
+
+    <!-- tree: drawn in the logo's stroke style -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <polygon class="draw" stroke="#22c55e" stroke-width="5" fill="#0f2a1c"
+        points="150,58 118,102 134,102 100,146 120,146 80,196 220,196 180,146 200,146 166,102 182,102"/>
+      <!-- trunk: the "!" stroke of the Aver mark -->
+      <line x1="150" y1="200" x2="150" y2="224" stroke="#e2e8f0" stroke-width="6"/>
+      <path class="garland" d="M 126 112 Q 150 126 172 108" stroke="#fde68a" stroke-width="3"/>
+      <path class="garland" d="M 112 158 Q 150 176 190 154" stroke="#fde68a" stroke-width="3"/>
+    </g>
+
+    <!-- bulbs -->
+    <circle class="bulb" cx="140" cy="92"  r="4" fill="#ef4444" style="animation-delay:0s"/>
+    <circle class="bulb" cx="162" cy="128" r="4" fill="#38bdf8" style="animation-delay:-0.6s"/>
+    <circle class="bulb" cx="128" cy="136" r="4" fill="#f59e0b" style="animation-delay:-1.2s"/>
+    <circle class="bulb" cx="176" cy="178" r="4" fill="#ef4444" style="animation-delay:-0.3s"/>
+    <circle class="bulb" cx="112" cy="182" r="4" fill="#38bdf8" style="animation-delay:-0.9s"/>
+    <circle class="bulb" cx="148" cy="170" r="4" fill="#f59e0b" style="animation-delay:-1.5s"/>
+
+    <!-- star: the amber dot of the Aver mark -->
+    <circle class="halo" cx="150" cy="44" r="18" fill="url(#glow)"/>
+    <circle cx="150" cy="44" r="7" fill="#f59e0b"/>
+
+    <!-- wordmark: the official "aver?!" logo -->
+    <g transform="translate(270 22) scale(1.45)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <g stroke="#e2e8f0" stroke-width="5">
+        <circle cx="45" cy="55" r="20"/>
+        <line x1="65" y1="35" x2="65" y2="75"/>
+        <polyline points="77 35, 96 75, 115 35"/>
+        <path d="M 127 55 H 167 C 167 44 158 35 147 35 C 136 35 127 44 127 55 C 127 66 136 75 147 75 C 157 75 163 72 163 67"/>
+        <line x1="179" y1="75" x2="179" y2="35"/>
+        <path d="M 179 46 Q 179 35 199 35"/>
+      </g>
+      <g class="mark" stroke="#f59e0b" stroke-width="6">
+        <path d="M 215 42 C 215 22 239 22 239 42 C 239 53 229 56 229 66"/>
+        <line x1="255" y1="24" x2="255" y2="66"/>
+      </g>
+      <circle class="mark" cx="242" cy="84" r="4.5" fill="#f59e0b"/>
+    </g>
+
+    <text x="320" y="200" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" letter-spacing="1">
+      Advent of Code <tspan fill="#fbbf24">2026</tspan>
+    </text>
+    <text x="320" y="224" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+      no if · no loops · just match and recursion
+    </text>
+  </g>
+</svg>

@@ -1,0 +1,23 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Advent of Code 2026 in Aver" width="800">
+</p>
+
+# Advent of Code 2026 in Aver
+
+Solutions to [Advent of Code 2026](https://adventofcode.com/2026), written in [Aver](https://github.com/jasisz/aver). Aver has no `if`, no loops, no exceptions and no closures, so it is all `match` and recursion.
+
+Every solution is pinned to **Aver 0.38.0 "Pool"**, and the puzzle's example is a `verify` block in the code.
+
+| Day | Puzzle | Stars | Solution |
+|----:|--------|:-----:|----------|
+| 1 | [Dusty Shed](https://adventofcode.com/2026/day/1) | ⭐⭐ | [day01/main.av](day01/main.av) |
+
+## Running
+
+```bash
+cargo install aver-lang --version 0.38.0 --locked
+./run.sh 1                 # verify, then solve day01/input.txt
+./run.sh 1 example.txt     # solve the example
+```
+
+Puzzle inputs are not committed, because [Advent of Code asks you not to share them](https://adventofcode.com/2026/about). Put your own at `dayNN/input.txt`.
