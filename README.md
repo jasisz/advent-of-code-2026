@@ -8,6 +8,14 @@ Solutions to [Advent of Code 2026](https://adventofcode.com/2026), written in [A
 
 Every solution is pinned to **Aver 0.38.0 "Pool"**, and the puzzle's example is a `verify` block in the code.
 
+## Yes, an AI agent wrote these
+
+All solutions here are written by an AI coding agent, not by me. I agree that solving Advent of Code with an agent misses the point of Advent of Code. The puzzles are meant to be solved by people, and this repo isn't competing for anything.
+
+What I'm testing is the language. Aver is built for code that AI writes and humans review, so twelve days of puzzles nobody has seen before make a good stress test. Can an agent pick up the language from its docs alone? Where does the compiler push back? Which parts of the standard library are missing? Does the VM keep up once the puzzles get heavy? Everything that breaks along the way becomes an issue or a fix in [Aver](https://github.com/jasisz/aver).
+
+If you're doing AoC yourself, solve the puzzles first and look here afterwards.
+
 | Day | Puzzle | Stars | Solution |
 |----:|--------|:-----:|----------|
 | 1 | [Dusty Shed](https://adventofcode.com/2026/day/1) | ⭐⭐ | [day01/main.av](day01/main.av) |
