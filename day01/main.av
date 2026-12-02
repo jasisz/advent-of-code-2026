@@ -30,6 +30,10 @@ verify tally
     tally(["57", "43", "57", ""], {}) => Result.Ok({43 => 1, 57 => 2})
     tally(["57", "crate"], {}) => Result.Err("not an ID: 'crate'")
 
+verify tally law orderDoesNotMatter
+    given lines: List<String> = [[], ["57"], ["57", "43", "57", ""], ["1", "2", "3", "2", "1"], ["9", "", "9", "8"]]
+    tally(lines, {}) => tally(List.reverse(lines), {})
+
 fn tallyLine(line: String, rest: List<String>, counts: Map<Int, Int>) -> Result<Map<Int, Int>, String>
     ? "Adds one trimmed line to the counts, then carries on with the rest."
     match line
@@ -53,6 +57,10 @@ verify rankByFrequency
     rankByFrequency([], {}) => {}
     Map.values(rankByFrequency([(43, 5), (55, 1), (57, 6)], {})) => [55, 43, 57]
 
+verify rankByFrequency law keepsEveryId
+    given entries: List<Tuple<Int, Int>> = [[], [(7, 1)], [(43, 5), (55, 1), (57, 6)], [(1, 2), (2, 2), (3, 2)], [(5, 9), (6, 1)]]
+    Map.len(rankByFrequency(entries, {})) => List.len(entries)
+
 fn product(ids: List<Int>, acc: Int) -> Int
     ? "Multiplies the IDs together."
     match ids
@@ -63,6 +71,11 @@ verify product
     product([], 1) => 1
     product([57, 43, 76], 1) => 186276
 
+verify product law accumulatorScales
+    given ids: List<Int> = [[], [5], [57, 43, 76], [-3, 4], [0, 9]]
+    given acc: Int = [-2, 0, 1, 3]
+    product(ids, acc) => acc * product(ids, 1)
+
 fn solve(text: String) -> Result<Answer, String>
     ? "Part 1 multiplies the three most common IDs, part 2 the three least common."
     counts = tally(String.split(text, "\n"), {})?
@@ -72,6 +85,10 @@ fn solve(text: String) -> Result<Answer, String>
 verify solve
     solve("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(Answer(mostCommon = 186276, leastCommon = 193050))
     solve("57\nsnow\n") => Result.Err("not an ID: 'snow'")
+
+verify solve law shuffledInputSameAnswer
+    given ids: List<String> = [["1", "2", "2", "3", "3", "3"], ["57", "57", "55", "57", "76", "78", "57", "45", "43", "78", "43", "76", "43", "78", "57", "45", "57", "76", "43", "43", "76"], ["4", "4", "8", "8", "8", "6", "7"]]
+    solve(String.join(ids, "\n")) => solve(String.join(List.reverse(ids), "\n"))
 
 fn inputPath(args: List<String>) -> String
     ? "The first CLI argument, or input.txt."

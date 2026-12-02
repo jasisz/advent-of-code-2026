@@ -46,6 +46,22 @@ verify hop law alwaysMoves
     given to: Int = 0..5
     Bool.and(hop(from, to) >= 1, hop(from, to) <= 6) => true
 
+verify hop law sameColorIsFullLap
+    given color: Int = 0..5
+    hop(color, color) => 6
+
+verify hop law thereAndBackIsOneLap
+    given a: Int = 0..5
+    given b: Int = 0..5
+    when a != b
+    hop(a, b) + hop(b, a) => 6
+
+verify hop law hopsComposeAroundTheCycle
+    given a: Int = 0..5
+    given b: Int = 0..5
+    given c: Int = 0..5
+    Int.mod(hop(a, b) + hop(b, c), 6) => Int.mod(hop(a, c), 6)
+
 verify hop
     hop(0, 1) => 1
     hop(0, 0) => 6
@@ -61,6 +77,10 @@ verify travel
     travel([], 0, 0) => 0
     travel([1, 4, 4, 5, 4], 0, 0) => 16
 
+verify travel law betweenOneAndSixPerInstruction
+    given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [5, 5, 5, 5, 5, 5], [0, 1, 2, 3, 4, 5], [3, 1, 4, 1, 5]]
+    Bool.and(List.len(program) <= travel(program, 0, 0), travel(program, 0, 0) <= 6 * List.len(program)) => true
+
 fn tally(program: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
     ? "How many instructions of each color the program has."
     match program
@@ -70,6 +90,10 @@ fn tally(program: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
 verify tally
     tally([], {}) => {}
     tally([0, 2, 0], {}) => {0 => 2, 2 => 1}
+
+verify tally law orderDoesNotMatter
+    given program: List<Int> = [[], [1, 4, 4, 5, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0]]
+    tally(program, {}) => tally(List.reverse(program), {})
 
 fn farthest(left: Map<Int, Int>, at: Int, back: Int) -> Int
     ? "The color still left that moves the robot farthest from `at`:"
@@ -95,6 +119,10 @@ fn rearranged(left: Map<Int, Int>, at: Int, total: Int) -> Int
 verify rearranged
     rearranged({}, 0, 0) => 0
     rearranged(tally([0, 2, 4, 0, 2, 4], {}), 0, 0) => 32
+
+verify rearranged law neverShorterThanAsProgrammed
+    given program: List<Int> = [[], [1, 4, 4, 5, 4], [0, 2, 4, 0, 2, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0], [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]]
+    rearranged(tally(program, {}), 0, 0) >= travel(program, 0, 0) => true
 
 fn greedyHop(to: Int, left: Map<Int, Int>, at: Int, total: Int) -> Int
     ? "Uses up one `to` instruction, hops there, and keeps going."
