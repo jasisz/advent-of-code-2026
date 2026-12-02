@@ -1,0 +1,144 @@
+module Day02
+    intent =
+        "Advent of Code 2026, day 2: Fulminating Farmland."
+        "Sums how far a robot travels along a repeating roygbv waypoint track,"
+        "first as programmed, then with the program rearranged greedily for distance."
+    exposes [position, hop, travel, farthest, rearranged, solve, main]
+    effects [Args.get, Disk.readText, Console.print]
+
+record Answer
+    asProgrammed: Int
+    rearranged: Int
+
+fn position(color: String) -> Result<Int, String>
+    ? "Where a color sits in the repeating roygbv cycle."
+    match color
+        "r" -> Result.Ok(0)
+        "o" -> Result.Ok(1)
+        "y" -> Result.Ok(2)
+        "g" -> Result.Ok(3)
+        "b" -> Result.Ok(4)
+        "v" -> Result.Ok(5)
+        _ -> Result.Err("not a waypoint color: '{color}'")
+
+verify position
+    position("r") => Result.Ok(0)
+    position("v") => Result.Ok(5)
+    position("x") => Result.Err("not a waypoint color: 'x'")
+
+fn parse(colors: List<String>, reversed: List<Int>) -> Result<List<Int>, String>
+    ? "Turns the program's colors into cycle positions, keeping their order."
+    match colors
+        [] -> Result.Ok(List.reverse(reversed))
+        [color, ..rest] -> parse(rest, List.prepend(position(color)?, reversed))
+
+verify parse
+    parse([], []) => Result.Ok([])
+    parse(["o", "b", "v"], []) => Result.Ok([1, 4, 5])
+    parse(["o", "?"], []) => Result.Err("not a waypoint color: '?'")
+
+fn hop(from: Int, to: Int) -> Int
+    ? "Distance to the very next waypoint of color `to`: 1..6, never 0."
+    Int.mod(to - from - 1, 6) + 1
+
+verify hop law alwaysMoves
+    given from: Int = 0..5
+    given to: Int = 0..5
+    Bool.and(hop(from, to) >= 1, hop(from, to) <= 6) => true
+
+verify hop
+    hop(0, 1) => 1
+    hop(0, 0) => 6
+    hop(5, 4) => 5
+
+fn travel(program: List<Int>, at: Int, total: Int) -> Int
+    ? "Part 1: follows the program as written, summing every hop."
+    match program
+        [] -> total
+        [to, ..rest] -> travel(rest, to, total + hop(at, to))
+
+verify travel
+    travel([], 0, 0) => 0
+    travel([1, 4, 4, 5, 4], 0, 0) => 16
+
+fn tally(program: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "How many instructions of each color the program has."
+    match program
+        [] -> counts
+        [color, ..rest] -> tally(rest, Map.set(counts, color, Option.withDefault(Map.get(counts, color), 0) + 1))
+
+verify tally
+    tally([], {}) => {}
+    tally([0, 2, 0], {}) => {0 => 2, 2 => 1}
+
+fn farthest(left: Map<Int, Int>, at: Int, back: Int) -> Int
+    ? "The color still left that moves the robot farthest from `at`:"
+      "the same color (6), then one step back in the cycle (5), and so on."
+      "Only called while something is left, so the search ends within 6 tries."
+    candidate = Int.mod(at - back, 6)
+    match Map.has(left, candidate)
+        true -> candidate
+        false -> farthest(left, at, back + 1)
+
+verify farthest
+    farthest({0 => 1, 2 => 1, 4 => 1}, 0, 0) => 0
+    farthest({2 => 1, 4 => 1}, 0, 0) => 4
+    farthest({3 => 1}, 4, 0) => 3
+    farthest({5 => 1}, 0, 0) => 5
+
+fn rearranged(left: Map<Int, Int>, at: Int, total: Int) -> Int
+    ? "Part 2: always takes the instruction that moves the robot farthest."
+    match Map.len(left)
+        0 -> total
+        _ -> greedyHop(farthest(left, at, 0), left, at, total)
+
+verify rearranged
+    rearranged({}, 0, 0) => 0
+    rearranged(tally([0, 2, 4, 0, 2, 4], {}), 0, 0) => 32
+
+fn greedyHop(to: Int, left: Map<Int, Int>, at: Int, total: Int) -> Int
+    ? "Uses up one `to` instruction, hops there, and keeps going."
+    rearranged(useOne(left, to), to, total + hop(at, to))
+
+verify greedyHop
+    greedyHop(4, {4 => 1}, 0, 0) => 4
+
+fn useOne(left: Map<Int, Int>, color: Int) -> Map<Int, Int>
+    ? "One fewer instruction of `color`; a color with none left leaves the map."
+    match Option.withDefault(Map.get(left, color), 0)
+        1 -> Map.remove(left, color)
+        n -> Map.set(left, color, n - 1)
+
+verify useOne
+    useOne({4 => 1}, 4) => {}
+    useOne({4 => 3}, 4) => {4 => 2}
+
+fn solve(text: String) -> Result<Answer, String>
+    ? "Both parts, starting at a red waypoint."
+    program = parse(String.chars(String.trim(text)), [])?
+    Result.Ok(Answer(asProgrammed = travel(program, 0, 0), rearranged = rearranged(tally(program, {}), 0, 0)))
+
+verify solve
+    solve("obbvb\n") => Result.Ok(Answer(asProgrammed = 16, rearranged = 25))
+    solve("rybryb") => Result.Ok(Answer(asProgrammed = 16, rearranged = 32))
+    solve("vrvbvg") => Result.Ok(Answer(asProgrammed = 21, rearranged = 33))
+    solve("groovyyoyo") => Result.Ok(Answer(asProgrammed = 37, rearranged = 55))
+    solve("roygbvroygbvroygbv") => Result.Ok(Answer(asProgrammed = 23, rearranged = 103))
+    solve("rainbow") => Result.Err("not a waypoint color: 'a'")
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the robot's program and prints both distances."
+    ! [Args.get, Disk.readText, Console.print]
+    answer = solve(Disk.readText(inputPath(Args.get()))?)?
+    Console.print("Part 1: {answer.asProgrammed}")
+    Result.Ok(Console.print("Part 2: {answer.rearranged}"))
