@@ -16,6 +16,8 @@ What I'm testing is the language. Aver is built for code that AI writes and huma
 
 If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 
+## Days
+
 | Day | Puzzle | Stars | Solution |
 |----:|--------|:-----:|----------|
 | 1 | [Dusty Shed](https://adventofcode.com/2026/day/1) | ⭐⭐ | [day01/main.av](day01/main.av) |
