@@ -4,7 +4,7 @@ module Day02
         "Sums how far a robot travels along a repeating roygbv waypoint track,"
         "first as programmed, then with the program rearranged greedily for distance."
     exposes [position, hop, travel, endsAt, farthest, rearranged, longest, solve, main]
-    effects [Args.get, Disk.readText, Console.print]
+    effects [Args.get, Console.print, Disk.readText]
 
 record Answer
     asProgrammed: Int
@@ -86,16 +86,6 @@ verify travel
     travel([], 0, 0) => 0
     travel([1, 4, 4, 5, 4], 0, 0) => 16
 
-fn endsAt(program: List<Int>, at: Int) -> Int
-    ? "Where the robot stands after the program: its last instruction, or the start."
-    match program
-        [] -> at
-        [to, ..rest] -> endsAt(rest, to)
-
-verify endsAt
-    endsAt([], 3) => 3
-    endsAt([1, 4], 0) => 4
-
 verify travel law totalCarriesThrough
     given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [3, 1, 4, 1, 5]]
     given at: Int = 0..5
@@ -125,18 +115,62 @@ verify travel law distanceTelescopes
 
 // ---- Part 2: the program rearranged greedily ------------------------------
 
+fn endsAt(program: List<Int>, at: Int) -> Int
+    ? "Where the robot stands after the program: its last instruction, or the start."
+    match program
+        [] -> at
+        [to, ..rest] -> endsAt(rest, to)
+
+verify endsAt
+    endsAt([], 3) => 3
+    endsAt([1, 4], 0) => 4
+
+fn bump(counts: Map<Int, Int>, color: Int) -> Map<Int, Int>
+    ? "One more instruction of color."
+    Map.set(counts, color, Option.withDefault(Map.get(counts, color), 0) + 1)
+
+verify bump
+    bump({}, 3) => {3 => 1}
+    bump({3 => 1}, 3) => {3 => 2}
+
+verify bump law commutes
+    given counts: Map<Int, Int> = [{}, {1 => 2}, {1 => 1, 2 => 5}]
+    given a: Int = 0..5
+    given b: Int = 0..5
+    bump(bump(counts, a), b) => bump(bump(counts, b), a)
+
 fn tally(program: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
     ? "How many instructions of each color the program has."
     match program
         [] -> counts
-        [color, ..rest] -> tally(rest, Map.set(counts, color, Option.withDefault(Map.get(counts, color), 0) + 1))
+        [color, ..rest] -> tally(rest, bump(counts, color))
 
 verify tally
     tally([], {}) => {}
     tally([0, 2, 0], {}) => {0 => 2, 2 => 1}
 
+verify tally law bumpCarriesThrough
+    given program: List<Int> = [[], [1, 4, 4], [5, 0, 5, 4, 5, 3]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    given color: Int = 0..5
+    using [bump.commutes]
+    tally(program, bump(counts, color)) => bump(tally(program, counts), color)
+
+verify tally law lastInstructionIsOneBump
+    given program: List<Int> = [[], [1, 4, 4], [5, 0, 5]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    given color: Int = 0..5
+    tally(List.concat(program, [color]), counts) => bump(tally(program, counts), color)
+
+verify tally law reversedCountsTheSame
+    given program: List<Int> = [[], [1, 4, 4], [5, 0, 5, 4, 5, 3]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    using [tally.lastInstructionIsOneBump, tally.bumpCarriesThrough]
+    tally(List.reverse(program), counts) => tally(program, counts)
+
 verify tally law orderDoesNotMatter
     given program: List<Int> = [[], [1, 4, 4, 5, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0]]
+    using [tally.reversedCountsTheSame]
     tally(program, {}) => tally(List.reverse(program), {})
 
 fn useOne(left: Map<Int, Int>, color: Int) -> Map<Int, Int>
@@ -204,6 +238,13 @@ verify rearranged law atMostSixPerInstruction
     when steps >= 0
     rearranged(steps, left, at, 0) <= 6 * steps holds
 
+verify rearranged law greedyIsTheLongestOrder
+    given program: List<Int> = [[], [1, 4, 4, 5, 4], [0, 2, 4, 0, 2, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0], [5, 5, 5, 5, 5, 5]]
+    given at: Int = 0..5
+    rearranged(List.len(program), tally(program, {}), at, 0) => longest(tally(program, {}), at)
+
+// ---- Both parts -------------------------------------------------------------
+
 fn longest(left: Map<Int, Int>, at: Int) -> Int
     ? "Oracle for the laws: the longest trip over every possible order of the instructions left."
     longestVia(Map.keys(left), left, at, 0)
@@ -221,13 +262,6 @@ fn longestVia(candidates: List<Int>, left: Map<Int, Int>, at: Int, best: Int) ->
 verify longestVia
     longestVia([], {}, 0, 7) => 7
     longestVia([0, 2], {0 => 1, 2 => 1}, 0, 0) => 8
-
-verify rearranged law greedyIsTheLongestOrder
-    given program: List<Int> = [[], [1, 4, 4, 5, 4], [0, 2, 4, 0, 2, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0], [5, 5, 5, 5, 5, 5]]
-    given at: Int = 0..5
-    rearranged(List.len(program), tally(program, {}), at, 0) => longest(tally(program, {}), at)
-
-// ---- Both parts -------------------------------------------------------------
 
 fn solve(text: String) -> Result<Answer, String>
     ? "Both parts, starting at a red waypoint."
@@ -254,7 +288,7 @@ verify inputPath
 
 fn main() -> Result<Unit, String>
     ? "Reads the robot's program and prints both distances."
-    ! [Args.get, Disk.readText, Console.print]
+    ! [Args.get, Console.print, Disk.readText]
     answer = solve(Disk.readText(inputPath(Args.get()))?)?
     Console.print("Part 1: {answer.asProgrammed}")
     Result.Ok(Console.print("Part 2: {answer.rearranged}"))
