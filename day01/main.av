@@ -2,8 +2,8 @@ module Day01
     intent =
         "Advent of Code 2026, day 1: Dusty Shed."
         "Ranks container IDs by how often they appear and multiplies the extremes."
-    exposes [tally, rankByFrequency, ranked, product, solve, main]
-    effects [Args.get, Disk.readText, Console.print]
+    exposes [tally, countIds, rankByFrequency, ranked, product, answerFor, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
 
 decision RankByMapOrder
     date = "2026-12-01"
@@ -19,33 +19,87 @@ record Answer
     mostCommon: Int
     leastCommon: Int
 
-fn tally(lines: List<String>, counts: Map<Int, Int>) -> Result<Map<Int, Int>, String>
-    ? "Counts how many times each ID occurs, skipping blank lines."
+fn parseIds(lines: List<String>) -> Result<List<Int>, String>
+    ? "The ID on each line, skipping blank lines; the first line that is not an ID is the error."
     match lines
-        [] -> Result.Ok(counts)
-        [line, ..rest] -> tallyLine(String.trim(line), rest, counts)
+        [] -> Result.Ok([])
+        [line, ..rest] -> parseLine(String.trim(line), rest)
 
-verify tally
-    tally([], {}) => Result.Ok({})
-    tally(["57", "43", "57", ""], {}) => Result.Ok({43 => 1, 57 => 2})
-    tally(["57", "crate"], {}) => Result.Err("not an ID: 'crate'")
+verify parseIds
+    parseIds([]) => Result.Ok([])
+    parseIds(["57", " 43 ", "", "57"]) => Result.Ok([57, 43, 57])
+    parseIds(["57", "crate"]) => Result.Err("not an ID: 'crate'")
 
-verify tally law orderDoesNotMatter
-    given lines: List<String> = [[], ["57"], ["57", "43", "57", ""], ["1", "2", "3", "2", "1"], ["9", "", "9", "8"]]
-    tally(lines, {}) => tally(List.reverse(lines), {})
-
-fn tallyLine(line: String, rest: List<String>, counts: Map<Int, Int>) -> Result<Map<Int, Int>, String>
-    ? "Adds one trimmed line to the counts, then carries on with the rest."
+fn parseLine(line: String, rest: List<String>) -> Result<List<Int>, String>
+    ? "One trimmed line in front of the IDs of the rest."
     match line
-        "" -> tally(rest, counts)
+        "" -> parseIds(rest)
         _ -> match Int.fromString(line)
-            Result.Ok(id) -> tally(rest, Map.set(counts, id, Option.withDefault(Map.get(counts, id), 0) + 1))
+            Result.Ok(id) -> Result.Ok(List.prepend(id, parseIds(rest)?))
             Result.Err(_) -> Result.Err("not an ID: '{line}'")
 
-verify tallyLine
-    tallyLine("", [], {7 => 1}) => Result.Ok({7 => 1})
-    tallyLine("7", ["7"], {}) => Result.Ok({7 => 2})
-    tallyLine("?!", [], {}) => Result.Err("not an ID: '?!'")
+verify parseLine
+    parseLine("", ["7"]) => Result.Ok([7])
+    parseLine("7", ["8"]) => Result.Ok([7, 8])
+    parseLine("?!", []) => Result.Err("not an ID: '?!'")
+
+fn bump(counts: Map<Int, Int>, id: Int) -> Map<Int, Int>
+    ? "One more occurrence of id."
+    Map.set(counts, id, Option.withDefault(Map.get(counts, id), 0) + 1)
+
+verify bump
+    bump({}, 57) => {57 => 1}
+    bump({57 => 1}, 57) => {57 => 2}
+
+verify bump law commutes
+    given counts: Map<Int, Int> = [{}, {1 => 2}, {1 => 1, 2 => 5}]
+    given a: Int = [1, 2, 3]
+    given b: Int = [1, 2, 3]
+    bump(bump(counts, a), b) => bump(bump(counts, b), a)
+
+fn countIds(ids: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "Adds each ID to the counts."
+    match ids
+        [] -> counts
+        [id, ..rest] -> countIds(rest, bump(counts, id))
+
+verify countIds
+    countIds([], {}) => {}
+    countIds([57, 43, 57], {}) => {43 => 1, 57 => 2}
+
+verify countIds law bumpCarriesThrough
+    given ids: List<Int> = [[], [1, 4, 4], [5, 0, 5]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    given id: Int = [0, 4, 7]
+    using [bump.commutes]
+    countIds(ids, bump(counts, id)) => bump(countIds(ids, counts), id)
+
+verify countIds law lastIdIsOneBump
+    given ids: List<Int> = [[], [1, 4, 4], [5, 0, 5]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    given id: Int = [0, 4, 7]
+    countIds(List.concat(ids, [id]), counts) => bump(countIds(ids, counts), id)
+
+verify countIds law reversedCountsTheSame
+    given ids: List<Int> = [[], [1, 4, 4], [5, 0, 5, 4, 5, 3]]
+    given counts: Map<Int, Int> = [{}, {4 => 1}]
+    using [countIds.lastIdIsOneBump, countIds.bumpCarriesThrough]
+    countIds(List.reverse(ids), counts) => countIds(ids, counts)
+
+verify countIds law orderDoesNotMatter
+    given ids: List<Int> = [[], [57], [57, 43, 57], [1, 2, 3, 2, 1]]
+    using [countIds.reversedCountsTheSame]
+    countIds(ids, {}) => countIds(List.reverse(ids), {})
+
+fn tally(lines: List<String>) -> Result<Map<Int, Int>, String>
+    ? "Counts how many times each ID occurs, skipping blank lines."
+    ids = parseIds(lines)?
+    Result.Ok(countIds(ids, {}))
+
+verify tally
+    tally([]) => Result.Ok({})
+    tally(["57", "43", "57", ""]) => Result.Ok({43 => 1, 57 => 2})
+    tally(["57", "crate"]) => Result.Err("not an ID: 'crate'")
 
 fn rankByFrequency(entries: List<Tuple<Int, Int>>, ranking: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
     ? "Re-keys each (id, count) entry as (count, id), so the map's own order is the ranking."
@@ -56,6 +110,15 @@ fn rankByFrequency(entries: List<Tuple<Int, Int>>, ranking: Map<Tuple<Int, Int>,
 verify rankByFrequency
     rankByFrequency([], {}) => {}
     Map.values(rankByFrequency([(43, 5), (55, 1), (57, 6)], {})) => [55, 43, 57]
+
+verify rankByFrequency law rarestComesFirst
+    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}, {43 => 5, 45 => 2, 55 => 1, 57 => 6, 76 => 4, 78 => 3}]
+    rarestFirst(ranked(counts), counts) holds
+
+verify rankByFrequency law ranksExactlyTheTalliedIds
+    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}]
+    given id: Int = [1, 2, 3, 5, 7, 9, 43, 55, 57, 100]
+    List.contains(ranked(counts), id) => Map.has(counts, id)
 
 fn ranked(counts: Map<Int, Int>) -> List<Int>
     ? "Every tallied ID, least common first."
@@ -69,24 +132,33 @@ fn rarestFirst(ids: List<Int>, counts: Map<Int, Int>) -> Bool
     ? "Spec for the ranking: no ID occurs more often than the one after it."
     match ids
         [] -> true
-        [_] -> true
-        [a, b, ..rest] -> match Option.withDefault(Map.get(counts, a), 0) <= Option.withDefault(Map.get(counts, b), 0)
-            true -> rarestFirst(List.drop(ids, 1), counts)
-            false -> false
+        [first, ..rest] -> noneRarerThan(Option.withDefault(Map.get(counts, first), 0), rest, counts)
 
 verify rarestFirst
     rarestFirst([], {}) => true
     rarestFirst([55, 43, 57], {43 => 5, 55 => 1, 57 => 6}) => true
     rarestFirst([57, 55], {55 => 1, 57 => 6}) => false
 
-verify rankByFrequency law rarestComesFirst
-    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}, {43 => 5, 45 => 2, 55 => 1, 57 => 6, 76 => 4, 78 => 3}]
-    rarestFirst(ranked(counts), counts) holds
+fn noneRarerThan(seen: Int, ids: List<Int>, counts: Map<Int, Int>) -> Bool
+    ? "Whether each ID occurs at least as often as the one before it, starting from a count of seen."
+    match ids
+        [] -> true
+        [id, ..rest] -> atLeast(seen, Option.withDefault(Map.get(counts, id), 0), rest, counts)
 
-verify rankByFrequency law ranksExactlyTheTalliedIds
-    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}]
-    given id: Int = [1, 2, 3, 5, 7, 9, 43, 55, 57, 100]
-    List.contains(ranked(counts), id) => Map.has(counts, id)
+verify noneRarerThan
+    noneRarerThan(0, [], {}) => true
+    noneRarerThan(1, [43, 57], {43 => 5, 57 => 6}) => true
+    noneRarerThan(6, [55], {55 => 1}) => false
+
+fn atLeast(seen: Int, next: Int, rest: List<Int>, counts: Map<Int, Int>) -> Bool
+    ? "Whether next is at least seen, and the rest goes on from next."
+    match seen <= next
+        true -> noneRarerThan(next, rest, counts)
+        false -> false
+
+verify atLeast
+    atLeast(1, 2, [], {}) => true
+    atLeast(3, 2, [], {}) => false
 
 fn product(ids: List<Int>, acc: Int) -> Int
     ? "Multiplies the IDs together."
@@ -103,11 +175,24 @@ verify product law accumulatorScales
     given acc: Int = [-2, 0, 1, 3]
     product(ids, acc) => acc * product(ids, 1)
 
-fn solve(text: String) -> Result<Answer, String>
+fn answerFor(counts: Map<Int, Int>) -> Answer
     ? "Part 1 multiplies the three most common IDs, part 2 the three least common."
-    counts = tally(String.split(text, "\n"), {})?
     leastFirst = ranked(counts)
-    Result.Ok(Answer(mostCommon = product(List.take(List.reverse(leastFirst), 3), 1), leastCommon = product(List.take(leastFirst, 3), 1)))
+    Answer(mostCommon = product(List.take(List.reverse(leastFirst), 3), 1), leastCommon = product(List.take(leastFirst, 3), 1))
+
+verify answerFor
+    answerFor({}) => Answer(mostCommon = 1, leastCommon = 1)
+    answerFor({43 => 5, 55 => 1, 57 => 6}) => Answer(mostCommon = 134805, leastCommon = 134805)
+
+verify answerFor law shuffledIdsSameAnswer
+    given ids: List<Int> = [[], [1, 2, 2, 3, 3, 3], [57, 57, 55, 57, 76, 78, 57, 45, 43, 78], [4, 4, 8, 8, 8, 6, 7]]
+    using [countIds.reversedCountsTheSame]
+    answerFor(countIds(ids, {})) => answerFor(countIds(List.reverse(ids), {}))
+
+fn solve(text: String) -> Result<Answer, String>
+    ? "Reads the IDs, one per line, and answers both parts."
+    counts = tally(String.split(text, "\n"))?
+    Result.Ok(answerFor(counts))
 
 verify solve
     solve("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(Answer(mostCommon = 186276, leastCommon = 193050))
@@ -116,10 +201,6 @@ verify solve
 verify solve law repeatingTheListChangesNothing
     given ids: List<String> = [["1", "2", "2", "3", "3", "3"], ["4", "4", "8", "8", "8", "6", "7"], ["5"]]
     solve(String.join(List.concat(ids, ids), "\n")) => solve(String.join(ids, "\n"))
-
-verify solve law shuffledInputSameAnswer
-    given ids: List<String> = [["1", "2", "2", "3", "3", "3"], ["57", "57", "55", "57", "76", "78", "57", "45", "43", "78", "43", "76", "43", "78", "57", "45", "57", "76", "43", "43", "76"], ["4", "4", "8", "8", "8", "6", "7"]]
-    solve(String.join(ids, "\n")) => solve(String.join(List.reverse(ids), "\n"))
 
 fn inputPath(args: List<String>) -> String
     ? "The first CLI argument, or input.txt."
@@ -133,7 +214,7 @@ verify inputPath
 
 fn main() -> Result<Unit, String>
     ? "Reads the puzzle input and prints both answers."
-    ! [Args.get, Disk.readText, Console.print]
+    ! [Args.get, Console.print, Disk.readText]
     answer = solve(Disk.readText(inputPath(Args.get()))?)?
     Console.print("Part 1: {answer.mostCommon}")
     Result.Ok(Console.print("Part 2: {answer.leastCommon}"))
