@@ -3,7 +3,7 @@ module Day02
         "Advent of Code 2026, day 2: Fulminating Farmland."
         "Sums how far a robot travels along a repeating roygbv waypoint track,"
         "first as programmed, then with the program rearranged greedily for distance."
-    exposes [position, hop, travel, farthest, rearranged, solve, main]
+    exposes [position, hop, travel, endsAt, farthest, rearranged, longest, solve, main]
     effects [Args.get, Disk.readText, Console.print]
 
 record Answer
@@ -37,14 +37,26 @@ verify parse
     parse(["o", "b", "v"], []) => Result.Ok([1, 4, 5])
     parse(["o", "?"], []) => Result.Err("not a waypoint color: '?'")
 
+// ---- One hop ------------------------------------------------------------
+
 fn hop(from: Int, to: Int) -> Int
     ? "Distance to the very next waypoint of color `to`: 1..6, never 0."
     Int.mod(to - from - 1, 6) + 1
 
-verify hop law alwaysMoves
+verify hop
+    hop(0, 1) => 1
+    hop(0, 0) => 6
+    hop(5, 4) => 5
+
+verify hop law atLeastOne
     given from: Int = 0..5
     given to: Int = 0..5
-    Bool.and(hop(from, to) >= 1, hop(from, to) <= 6) => true
+    hop(from, to) >= 1 holds
+
+verify hop law atMostSix
+    given from: Int = 0..5
+    given to: Int = 0..5
+    hop(from, to) <= 6 holds
 
 verify hop law sameColorIsFullLap
     given color: Int = 0..5
@@ -53,7 +65,7 @@ verify hop law sameColorIsFullLap
 verify hop law thereAndBackIsOneLap
     given a: Int = 0..5
     given b: Int = 0..5
-    when a != b
+    when Int.mod(a - b, 6) != 0
     hop(a, b) + hop(b, a) => 6
 
 verify hop law hopsComposeAroundTheCycle
@@ -62,10 +74,7 @@ verify hop law hopsComposeAroundTheCycle
     given c: Int = 0..5
     Int.mod(hop(a, b) + hop(b, c), 6) => Int.mod(hop(a, c), 6)
 
-verify hop
-    hop(0, 1) => 1
-    hop(0, 0) => 6
-    hop(5, 4) => 5
+// ---- Part 1: the program as written ---------------------------------------
 
 fn travel(program: List<Int>, at: Int, total: Int) -> Int
     ? "Part 1: follows the program as written, summing every hop."
@@ -77,9 +86,44 @@ verify travel
     travel([], 0, 0) => 0
     travel([1, 4, 4, 5, 4], 0, 0) => 16
 
-verify travel law betweenOneAndSixPerInstruction
+fn endsAt(program: List<Int>, at: Int) -> Int
+    ? "Where the robot stands after the program: its last instruction, or the start."
+    match program
+        [] -> at
+        [to, ..rest] -> endsAt(rest, to)
+
+verify endsAt
+    endsAt([], 3) => 3
+    endsAt([1, 4], 0) => 4
+
+verify travel law totalCarriesThrough
+    given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [3, 1, 4, 1, 5]]
+    given at: Int = 0..5
+    given total: Int = [0, 1, 17]
+    travel(program, at, total) => total + travel(program, at, 0)
+
+verify travel law atLeastOnePerInstruction
+    given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [5, 5, 5, 5, 5, 5], [3, 1, 4, 1, 5]]
+    given at: Int = 0..5
+    List.len(program) <= travel(program, at, 0) holds
+
+verify travel law atMostSixPerInstruction
+    given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [5, 5, 5, 5, 5, 5], [3, 1, 4, 1, 5]]
+    given at: Int = 0..5
+    travel(program, at, 0) <= 6 * List.len(program) holds
+
+verify travel law splitsAtAnyPoint
+    given first: List<Int> = [[], [0], [1, 4, 4, 5, 4], [3, 1, 4, 1, 5]]
+    given second: List<Int> = [[], [2], [5, 5, 0], [0, 1, 2, 3, 4, 5]]
+    given at: Int = 0..5
+    travel(List.concat(first, second), at, 0) => travel(second, endsAt(first, at), travel(first, at, 0))
+
+verify travel law distanceTelescopes
     given program: List<Int> = [[], [0], [1, 4, 4, 5, 4], [5, 5, 5, 5, 5, 5], [0, 1, 2, 3, 4, 5], [3, 1, 4, 1, 5]]
-    Bool.and(List.len(program) <= travel(program, 0, 0), travel(program, 0, 0) <= 6 * List.len(program)) => true
+    given at: Int = 0..5
+    Int.mod(travel(program, at, 0), 6) => Int.mod(endsAt(program, at) - at, 6)
+
+// ---- Part 2: the program rearranged greedily ------------------------------
 
 fn tally(program: List<Int>, counts: Map<Int, Int>) -> Map<Int, Int>
     ? "How many instructions of each color the program has."
@@ -95,42 +139,6 @@ verify tally law orderDoesNotMatter
     given program: List<Int> = [[], [1, 4, 4, 5, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0]]
     tally(program, {}) => tally(List.reverse(program), {})
 
-fn farthest(left: Map<Int, Int>, at: Int, back: Int) -> Int
-    ? "The color still left that moves the robot farthest from `at`:"
-      "the same color (6), then one step back in the cycle (5), and so on."
-      "Only called while something is left, so the search ends within 6 tries."
-    candidate = Int.mod(at - back, 6)
-    match Map.has(left, candidate)
-        true -> candidate
-        false -> farthest(left, at, back + 1)
-
-verify farthest
-    farthest({0 => 1, 2 => 1, 4 => 1}, 0, 0) => 0
-    farthest({2 => 1, 4 => 1}, 0, 0) => 4
-    farthest({3 => 1}, 4, 0) => 3
-    farthest({5 => 1}, 0, 0) => 5
-
-fn rearranged(left: Map<Int, Int>, at: Int, total: Int) -> Int
-    ? "Part 2: always takes the instruction that moves the robot farthest."
-    match Map.len(left)
-        0 -> total
-        _ -> greedyHop(farthest(left, at, 0), left, at, total)
-
-verify rearranged
-    rearranged({}, 0, 0) => 0
-    rearranged(tally([0, 2, 4, 0, 2, 4], {}), 0, 0) => 32
-
-verify rearranged law neverShorterThanAsProgrammed
-    given program: List<Int> = [[], [1, 4, 4, 5, 4], [0, 2, 4, 0, 2, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0], [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]]
-    rearranged(tally(program, {}), 0, 0) >= travel(program, 0, 0) => true
-
-fn greedyHop(to: Int, left: Map<Int, Int>, at: Int, total: Int) -> Int
-    ? "Uses up one `to` instruction, hops there, and keeps going."
-    rearranged(useOne(left, to), to, total + hop(at, to))
-
-verify greedyHop
-    greedyHop(4, {4 => 1}, 0, 0) => 4
-
 fn useOne(left: Map<Int, Int>, color: Int) -> Map<Int, Int>
     ? "One fewer instruction of `color`; a color with none left leaves the map."
     match Option.withDefault(Map.get(left, color), 0)
@@ -141,10 +149,90 @@ verify useOne
     useOne({4 => 1}, 4) => {}
     useOne({4 => 3}, 4) => {4 => 2}
 
+fn farthest(left: Map<Int, Int>, at: Int) -> Int
+    ? "The color still left that moves the robot farthest from `at`:"
+      "the same color (6), then one step back around the cycle (5), and so on."
+    firstLeft([Int.mod(at, 6), Int.mod(at - 1, 6), Int.mod(at - 2, 6), Int.mod(at - 3, 6), Int.mod(at - 4, 6), Int.mod(at - 5, 6)], left, at)
+
+verify farthest
+    farthest({0 => 1, 2 => 1, 4 => 1}, 0) => 0
+    farthest({2 => 1, 4 => 1}, 0) => 4
+    farthest({3 => 1}, 4) => 3
+    farthest({5 => 1}, 0) => 5
+    farthest({}, 2) => 2
+
+fn firstLeft(candidates: List<Int>, left: Map<Int, Int>, fallback: Int) -> Int
+    ? "The first candidate that still has an instruction left, or `fallback`."
+    match candidates
+        [] -> fallback
+        [candidate, ..rest] -> match Map.has(left, candidate)
+            true -> candidate
+            false -> firstLeft(rest, left, fallback)
+
+verify firstLeft
+    firstLeft([], {}, 3) => 3
+    firstLeft([0, 5, 4], {4 => 1}, 0) => 4
+
+fn rearranged(steps: Int, left: Map<Int, Int>, at: Int, total: Int) -> Int
+    ? "Part 2: `steps` times, takes the instruction that moves the robot farthest."
+    match steps <= 0
+        true -> total
+        false -> rearranged(steps - 1, useOne(left, farthest(left, at)), farthest(left, at), total + hop(at, farthest(left, at)))
+
+verify rearranged
+    rearranged(0, {}, 0, 0) => 0
+    rearranged(6, tally([0, 2, 4, 0, 2, 4], {}), 0, 0) => 32
+
+verify rearranged law totalCarriesThrough
+    given steps: Int = 0..4
+    given left: Map<Int, Int> = [{0 => 4}, {2 => 2, 4 => 2}, {1 => 3, 3 => 1, 4 => 2, 5 => 1}]
+    given at: Int = 0..5
+    given total: Int = [0, 1, 17]
+    rearranged(steps, left, at, total) => total + rearranged(steps, left, at, 0)
+
+verify rearranged law atLeastOnePerInstruction
+    given steps: Int = 0..4
+    given left: Map<Int, Int> = [{0 => 4}, {2 => 2, 4 => 2}, {1 => 3, 3 => 1, 4 => 2, 5 => 1}]
+    given at: Int = 0..5
+    when steps >= 0
+    steps <= rearranged(steps, left, at, 0) holds
+
+verify rearranged law atMostSixPerInstruction
+    given steps: Int = 0..4
+    given left: Map<Int, Int> = [{0 => 4}, {2 => 2, 4 => 2}, {1 => 3, 3 => 1, 4 => 2, 5 => 1}]
+    given at: Int = 0..5
+    when steps >= 0
+    rearranged(steps, left, at, 0) <= 6 * steps holds
+
+fn longest(left: Map<Int, Int>, at: Int) -> Int
+    ? "Oracle for the laws: the longest trip over every possible order of the instructions left."
+    longestVia(Map.keys(left), left, at, 0)
+
+verify longest
+    longest({}, 0) => 0
+    longest({0 => 1, 2 => 1}, 0) => 8
+
+fn longestVia(candidates: List<Int>, left: Map<Int, Int>, at: Int, best: Int) -> Int
+    ? "Tries each remaining color as the next instruction and keeps the best trip."
+    match candidates
+        [] -> best
+        [to, ..rest] -> longestVia(rest, left, at, Int.max(best, hop(at, to) + longest(useOne(left, to), to)))
+
+verify longestVia
+    longestVia([], {}, 0, 7) => 7
+    longestVia([0, 2], {0 => 1, 2 => 1}, 0, 0) => 8
+
+verify rearranged law greedyIsTheLongestOrder
+    given program: List<Int> = [[], [1, 4, 4, 5, 4], [0, 2, 4, 0, 2, 4], [5, 0, 5, 4, 5, 3], [3, 1, 4, 1, 5, 2, 0], [5, 5, 5, 5, 5, 5]]
+    given at: Int = 0..5
+    rearranged(List.len(program), tally(program, {}), at, 0) => longest(tally(program, {}), at)
+
+// ---- Both parts -------------------------------------------------------------
+
 fn solve(text: String) -> Result<Answer, String>
     ? "Both parts, starting at a red waypoint."
     program = parse(String.chars(String.trim(text)), [])?
-    Result.Ok(Answer(asProgrammed = travel(program, 0, 0), rearranged = rearranged(tally(program, {}), 0, 0)))
+    Result.Ok(Answer(asProgrammed = travel(program, 0, 0), rearranged = rearranged(List.len(program), tally(program, {}), 0, 0)))
 
 verify solve
     solve("obbvb\n") => Result.Ok(Answer(asProgrammed = 16, rearranged = 25))

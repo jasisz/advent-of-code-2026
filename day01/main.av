@@ -2,7 +2,7 @@ module Day01
     intent =
         "Advent of Code 2026, day 1: Dusty Shed."
         "Ranks container IDs by how often they appear and multiplies the extremes."
-    exposes [tally, rankByFrequency, product, solve, main]
+    exposes [tally, rankByFrequency, ranked, product, solve, main]
     effects [Args.get, Disk.readText, Console.print]
 
 decision RankByMapOrder
@@ -57,9 +57,36 @@ verify rankByFrequency
     rankByFrequency([], {}) => {}
     Map.values(rankByFrequency([(43, 5), (55, 1), (57, 6)], {})) => [55, 43, 57]
 
-verify rankByFrequency law keepsEveryId
-    given entries: List<Tuple<Int, Int>> = [[], [(7, 1)], [(43, 5), (55, 1), (57, 6)], [(1, 2), (2, 2), (3, 2)], [(5, 9), (6, 1)]]
-    Map.len(rankByFrequency(entries, {})) => List.len(entries)
+fn ranked(counts: Map<Int, Int>) -> List<Int>
+    ? "Every tallied ID, least common first."
+    Map.values(rankByFrequency(Map.entries(counts), {}))
+
+verify ranked
+    ranked({}) => []
+    ranked({43 => 5, 55 => 1, 57 => 6}) => [55, 43, 57]
+
+fn rarestFirst(ids: List<Int>, counts: Map<Int, Int>) -> Bool
+    ? "Spec for the ranking: no ID occurs more often than the one after it."
+    match ids
+        [] -> true
+        [_] -> true
+        [a, b, ..rest] -> match Option.withDefault(Map.get(counts, a), 0) <= Option.withDefault(Map.get(counts, b), 0)
+            true -> rarestFirst(List.drop(ids, 1), counts)
+            false -> false
+
+verify rarestFirst
+    rarestFirst([], {}) => true
+    rarestFirst([55, 43, 57], {43 => 5, 55 => 1, 57 => 6}) => true
+    rarestFirst([57, 55], {55 => 1, 57 => 6}) => false
+
+verify rankByFrequency law rarestComesFirst
+    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}, {43 => 5, 45 => 2, 55 => 1, 57 => 6, 76 => 4, 78 => 3}]
+    rarestFirst(ranked(counts), counts) holds
+
+verify rankByFrequency law ranksExactlyTheTalliedIds
+    given counts: Map<Int, Int> = [{}, {7 => 1}, {43 => 5, 55 => 1, 57 => 6}, {1 => 2, 2 => 2, 3 => 2}, {9 => 1, 8 => 2, 7 => 3, 6 => 4, 5 => 5}]
+    given id: Int = [1, 2, 3, 5, 7, 9, 43, 55, 57, 100]
+    List.contains(ranked(counts), id) => Map.has(counts, id)
 
 fn product(ids: List<Int>, acc: Int) -> Int
     ? "Multiplies the IDs together."
@@ -79,12 +106,16 @@ verify product law accumulatorScales
 fn solve(text: String) -> Result<Answer, String>
     ? "Part 1 multiplies the three most common IDs, part 2 the three least common."
     counts = tally(String.split(text, "\n"), {})?
-    leastFirst = Map.values(rankByFrequency(Map.entries(counts), {}))
+    leastFirst = ranked(counts)
     Result.Ok(Answer(mostCommon = product(List.take(List.reverse(leastFirst), 3), 1), leastCommon = product(List.take(leastFirst, 3), 1)))
 
 verify solve
     solve("57\n57\n55\n57\n76\n78\n57\n45\n43\n78\n43\n76\n43\n78\n57\n45\n57\n76\n43\n43\n76\n") => Result.Ok(Answer(mostCommon = 186276, leastCommon = 193050))
     solve("57\nsnow\n") => Result.Err("not an ID: 'snow'")
+
+verify solve law repeatingTheListChangesNothing
+    given ids: List<String> = [["1", "2", "2", "3", "3", "3"], ["4", "4", "8", "8", "8", "6", "7"], ["5"]]
+    solve(String.join(List.concat(ids, ids), "\n")) => solve(String.join(ids, "\n"))
 
 verify solve law shuffledInputSameAnswer
     given ids: List<String> = [["1", "2", "2", "3", "3", "3"], ["57", "57", "55", "57", "76", "78", "57", "45", "43", "78", "43", "76", "43", "78", "57", "45", "57", "76", "43", "43", "76"], ["4", "4", "8", "8", "8", "6", "7"]]
