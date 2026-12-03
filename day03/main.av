@@ -1,0 +1,189 @@
+module Day03
+    intent =
+        "Advent of Code 2026, day 3: Foggy Forest."
+        "Counts grid-aligned squares whose four corners are all trees."
+    exposes [treeColumns, closesSquare, countSquares, solve, main]
+    effects [Args.get, Disk.readText, Console.print]
+
+decision PairTreesInARow
+    date = "2026-12-03"
+    reason =
+        "The forest is sparse: about ten trees in a row of 141."
+        "Two trees in one row are the top edge of exactly one candidate square: its side is the gap between them."
+        "So each pair in a row needs two lookups, instead of trying every side length from every tree."
+    chosen = "PairsInARow"
+    rejected = ["EverySideFromEveryTree"]
+    impacts = [countSquares]
+
+fn treeColumns(cells: List<String>, col: Int, found: List<Int>) -> List<Int>
+    ? "Columns of the trees in one row, rightmost first."
+    match cells
+        [] -> found
+        [cell, ..rest] -> match cell
+            "#" -> treeColumns(rest, col + 1, List.prepend(col, found))
+            _ -> treeColumns(rest, col + 1, found)
+
+verify treeColumns
+    treeColumns([], 0, []) => []
+    treeColumns(String.chars(".#..#"), 0, []) => [4, 1]
+    treeColumns(["."], 0, []) => []
+
+fn treeRows(lines: List<String>, rows: List<List<Int>>) -> List<List<Int>>
+    ? "Tree columns of every non-blank line, top row first."
+    match lines
+        [] -> List.reverse(rows)
+        [line, ..rest] -> match String.trim(line)
+            "" -> treeRows(rest, rows)
+            row -> treeRows(rest, List.prepend(treeColumns(String.chars(row), 0, []), rows))
+
+verify treeRows
+    treeRows([], []) => []
+    treeRows(["#..#", ".##.", ""], []) => [[3, 0], [2, 1]]
+
+fn plant(rows: List<List<Int>>, row: Int, forest: Map<Tuple<Int, Int>, Bool>) -> Map<Tuple<Int, Int>, Bool>
+    ? "Every tree as a (row, column) key, for constant-shape lookups."
+    match rows
+        [] -> forest
+        [cols, ..rest] -> plant(rest, row + 1, plantRow(cols, row, forest))
+
+verify plant
+    plant([], 0, {}) => {}
+    plant([[1], [0]], 0, {}) => {(0, 1) => true, (1, 0) => true}
+
+fn plantRow(cols: List<Int>, row: Int, forest: Map<Tuple<Int, Int>, Bool>) -> Map<Tuple<Int, Int>, Bool>
+    ? "Adds one row's trees to the forest."
+    match cols
+        [] -> forest
+        [col, ..rest] -> plantRow(rest, row, Map.set(forest, (row, col), true))
+
+verify plantRow
+    plantRow([], 3, {}) => {}
+    plantRow([4, 1], 3, {}) => {(3, 1) => true, (3, 4) => true}
+
+fn closesSquare(forest: Map<Tuple<Int, Int>, Bool>, row: Int, left: Int, right: Int) -> Int
+    ? "1 when the two trees at (row, left) and (row, right) have partners right below,"
+      "one side length down; that makes them the top edge of a square."
+    below = row + right - left
+    match Bool.and(Map.has(forest, (below, left)), Map.has(forest, (below, right)))
+        true -> 1
+        false -> 0
+
+verify closesSquare
+    closesSquare({(2, 0) => true, (2, 2) => true}, 0, 0, 2) => 1
+    closesSquare({(2, 0) => true}, 0, 0, 2) => 0
+
+fn countSquares(rows: List<List<Int>>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
+    ? "Counts every square by its top edge, row by row."
+    match rows
+        [] -> total
+        [cols, ..rest] -> countSquares(rest, row + 1, forest, countPairs(cols, row, forest, total))
+
+verify countSquares
+    countSquares([], 0, {}, 0) => 0
+    countSquares([[1, 0], [1, 0]], 0, {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}, 0) => 1
+
+fn countPairs(cols: List<Int>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
+    ? "Every pair of trees in one row; `cols` is rightmost first."
+    match cols
+        [] -> total
+        [right, ..lefts] -> countPairs(lefts, row, forest, countWithRight(right, lefts, row, forest, total))
+
+verify countPairs
+    countPairs([], 0, {}, 0) => 0
+    countPairs([2, 0], 0, {(2, 0) => true, (2, 2) => true}, 0) => 1
+
+fn countWithRight(right: Int, lefts: List<Int>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
+    ? "Pairs one tree with every tree to its left in the same row."
+    match lefts
+        [] -> total
+        [left, ..rest] -> countWithRight(right, rest, row, forest, total + closesSquare(forest, row, left, right))
+
+verify countWithRight
+    countWithRight(2, [], 0, {}, 0) => 0
+    countWithRight(2, [1, 0], 0, {(2, 0) => true, (2, 2) => true}, 0) => 1
+
+fn solve(text: String) -> Int
+    ? "Part 1: how many squares the map contains."
+    rows = treeRows(String.split(text, "\n"), [])
+    countSquares(rows, 0, plant(rows, 0, {}), 0)
+
+verify solve
+    solve("#...#\n.....\n.....\n.....\n#...#") => 1
+    solve(".#..#\n.....\n.....\n.#..#\n.....") => 1
+    solve(".....\n.....\n.##..\n.##..\n.....") => 1
+    solve("#.###\n.##.#\n##.##\n.#.#.\n.##.#") => 1
+    solve("#..#\n.##.\n.##.\n#..#") => 2
+    solve("#...#\n.....\n..#.#\n.....\n#.#.#") => 2
+    solve("#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#") => 2
+    solve(".##..\n.##.#\n.....\n#.##.\n..##.") => 2
+    solve("#.#.#\n.....\n#.#.#\n.....\n#.#.#") => 5
+    solve("#####\n#####\n#####\n#####\n#####\n") => 30
+
+fn treeLine(size: Int, cells: List<String>) -> String
+    ? "A row of `size` trees."
+    match size <= 0
+        true -> String.join(cells, "")
+        false -> treeLine(size - 1, List.prepend("#", cells))
+
+verify treeLine
+    treeLine(0, []) => ""
+    treeLine(3, []) => "###"
+
+fn fullForest(line: String, rowsLeft: Int, lines: List<String>) -> String
+    ? "`rowsLeft` copies of `line`: with a tree line of the same length, a full square map."
+    match rowsLeft <= 0
+        true -> String.join(lines, "\n")
+        false -> fullForest(line, rowsLeft - 1, List.prepend(line, lines))
+
+verify fullForest
+    fullForest("##", 2, []) => "##\n##"
+    fullForest("", 0, []) => ""
+
+fn squaresIn(size: Int, side: Int, total: Int) -> Int
+    ? "Spec for a full map: a side-s square fits in (n - s)^2 places, for s = 1 .. n - 1."
+    gap = size - side
+    match gap <= 0
+        true -> total
+        false -> squaresIn(size, side + 1, total + gap * gap)
+
+verify squaresIn
+    squaresIn(5, 1, 0) => 30
+    squaresIn(1, 1, 0) => 0
+
+verify solve law fullForestMatchesTheFormula
+    given size: Int = 1..7
+    solve(fullForest(treeLine(size, []), size, [])) => squaresIn(size, 1, 0)
+
+fn mirrored(lines: List<String>, done: List<String>) -> List<String>
+    ? "Each line reversed, left to right."
+    match lines
+        [] -> List.reverse(done)
+        [line, ..rest] -> mirrored(rest, List.prepend(String.join(List.reverse(String.chars(line)), ""), done))
+
+verify mirrored
+    mirrored([], []) => []
+    mirrored(["#..", ".#."], []) => ["..#", ".#."]
+
+verify solve law mirrorImageHasTheSameSquares
+    given map: String = ["#...#\n.....\n..#.#\n.....\n#.#.#", ".##..\n.##.#\n.....\n#.##.\n..##.", "#.###\n.##.#\n##.##\n.#.#.\n.##.#", "#..#.\n.##..\n.##.#\n#..#."]
+    solve(String.join(mirrored(String.split(map, "\n"), []), "\n")) => solve(map)
+
+verify solve law upsideDownHasTheSameSquares
+    given map: String = ["#...#\n.....\n..#.#\n.....\n#.#.#", ".##..\n.##.#\n.....\n#.##.\n..##.", "#.###\n.##.#\n##.##\n.#.#.\n.##.#", "#..#.\n.##..\n.##.#\n#..#."]
+    solve(String.join(List.reverse(String.split(map, "\n")), "\n")) => solve(map)
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the tree map and prints how many squares it holds."
+    ! [Args.get, Disk.readText, Console.print]
+    squares = solve(Disk.readText(inputPath(Args.get()))?)
+    Result.Ok(Console.print("Part 1: {squares}"))
