@@ -1,8 +1,8 @@
 module Day03
     intent =
         "Advent of Code 2026, day 3: Foggy Forest."
-        "Counts grid-aligned squares whose four corners are all trees."
-    exposes [treeColumns, closesSquare, countSquares, solve, main]
+        "Counts squares whose four corners are all trees: grid-aligned ones, then at any rotation."
+    exposes [treeColumns, closesSquare, countSquares, tiltedEdge, countAnyRotation, solve, main]
     effects [Args.get, Disk.readText, Console.print]
 
 decision PairTreesInARow
@@ -102,22 +102,81 @@ verify countWithRight
     countWithRight(2, [], 0, {}, 0) => 0
     countWithRight(2, [1, 0], 0, {(2, 0) => true, (2, 2) => true}, 0) => 1
 
-fn solve(text: String) -> Int
-    ? "Part 1: how many squares the map contains."
+record Answer
+    aligned: Int
+    anyRotation: Int
+
+fn tiltedEdge(forest: Map<Tuple<Int, Int>, Bool>, row: Int, col: Int, down: Int, across: Int) -> Int
+    ? "1 when the edge from (row, col) along (down, across) is the canonical edge of a square:"
+      "its direction has down >= 0 and across > 0, and the edge turned 90 degrees, (across, -down),"
+      "leads to trees from both ends. Every square has exactly one such edge."
+    match Bool.and(down >= 0, across > 0)
+        false -> 0
+        true -> match Bool.and(Map.has(forest, (row + across, col - down)), Map.has(forest, (row + down + across, col + across - down)))
+            true -> 1
+            false -> 0
+
+verify tiltedEdge
+    tiltedEdge({(2, 0) => true, (2, 2) => true}, 0, 0, 0, 2) => 1
+    tiltedEdge({(2, -1) => true, (3, 1) => true}, 0, 0, 1, 2) => 1
+    tiltedEdge({(2, -1) => true}, 0, 0, 1, 2) => 0
+    tiltedEdge({(0, 2) => true, (2, 2) => true}, 0, 0, 2, 0) => 0
+
+fn edgeBetween(forest: Map<Tuple<Int, Int>, Bool>, from: Tuple<Int, Int>, to: Tuple<Int, Int>) -> Int
+    ? "Tries the two trees as a canonical edge, from `from` to `to`."
+    match from
+        (row, col) -> match to
+            (toRow, toCol) -> tiltedEdge(forest, row, col, toRow - row, toCol - col)
+
+verify edgeBetween
+    edgeBetween({(2, 0) => true, (2, 2) => true}, (0, 0), (0, 2)) => 1
+    edgeBetween({(2, 0) => true, (2, 2) => true}, (0, 2), (0, 0)) => 0
+
+fn countAnyRotation(trees: List<Tuple<Int, Int>>, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
+    ? "Counts every square once, by its canonical edge, over every pair of trees."
+    match trees
+        [] -> total
+        [tree, ..later] -> countAnyRotation(later, forest, countEdgesFrom(tree, later, forest, total))
+
+verify countAnyRotation
+    countAnyRotation([], {}, 0) => 0
+    countAnyRotation([(0, 0), (0, 1), (1, 0), (1, 1)], {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}, 0) => 1
+
+fn countEdgesFrom(tree: Tuple<Int, Int>, others: List<Tuple<Int, Int>>, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
+    ? "Pairs one tree with each of the others, trying the edge both ways."
+    match others
+        [] -> total
+        [other, ..rest] -> countEdgesFrom(tree, rest, forest, total + edgeBetween(forest, tree, other) + edgeBetween(forest, other, tree))
+
+verify countEdgesFrom
+    countEdgesFrom((0, 0), [], {}, 0) => 0
+    countEdgesFrom((0, 2), [(0, 0)], {(2, 0) => true, (2, 2) => true}, 0) => 1
+
+fn solve(text: String) -> Answer
+    ? "Part 1 counts grid-aligned squares, part 2 squares at any rotation."
     rows = treeRows(String.split(text, "\n"), [])
-    countSquares(rows, 0, plant(rows, 0, {}), 0)
+    forest = plant(rows, 0, {})
+    Answer(aligned = countSquares(rows, 0, forest, 0), anyRotation = countAnyRotation(Map.keys(forest), forest, 0))
 
 verify solve
-    solve("#...#\n.....\n.....\n.....\n#...#") => 1
-    solve(".#..#\n.....\n.....\n.#..#\n.....") => 1
-    solve(".....\n.....\n.##..\n.##..\n.....") => 1
-    solve("#.###\n.##.#\n##.##\n.#.#.\n.##.#") => 1
-    solve("#..#\n.##.\n.##.\n#..#") => 2
-    solve("#...#\n.....\n..#.#\n.....\n#.#.#") => 2
-    solve("#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#") => 2
-    solve(".##..\n.##.#\n.....\n#.##.\n..##.") => 2
-    solve("#.#.#\n.....\n#.#.#\n.....\n#.#.#") => 5
-    solve("#####\n#####\n#####\n#####\n#####\n") => 30
+    solve("#...#\n.....\n.....\n.....\n#...#").aligned => 1
+    solve(".#..#\n.....\n.....\n.#..#\n.....").aligned => 1
+    solve(".....\n.....\n.##..\n.##..\n.....").aligned => 1
+    solve("#.###\n.##.#\n##.##\n.#.#.\n.##.#").aligned => 1
+    solve("#..#\n.##.\n.##.\n#..#").aligned => 2
+    solve("#...#\n.....\n..#.#\n.....\n#.#.#").aligned => 2
+    solve("#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#").aligned => 2
+    solve(".##..\n.##.#\n.....\n#.##.\n..##.").aligned => 2
+    solve("#.#.#\n.....\n#.#.#\n.....\n#.#.#").aligned => 5
+    solve("#####\n#####\n#####\n#####\n#####\n").aligned => 30
+    solve("#...#\n.....\n.....\n.....\n#...#").anyRotation => 1
+    solve(".#...\n....#\n.....\n#....\n...#.").anyRotation => 1
+    solve("..#..\n.....\n#...#\n.....\n..#..").anyRotation => 1
+    solve("....#..\n.......\n#......\n.......\n......#\n.......\n..#....").anyRotation => 1
+    solve("#..#..#\n.......\n.......\n#..#..#\n.......\n.......\n#..#..#").anyRotation => 6
+    solve("..#....\n....#..\n.#....#\n...#...\n#....#.\n..#....\n....#..").anyRotation => 6
+    solve("#.###\n.##.#\n##.##\n.#.#.\n.##.#").anyRotation => 5
+    solve("#######\n#######\n#######\n#######\n#######\n#######\n#######").anyRotation => 196
 
 fn treeLine(size: Int, cells: List<String>) -> String
     ? "A row of `size` trees."
@@ -150,9 +209,29 @@ verify squaresIn
     squaresIn(5, 1, 0) => 30
     squaresIn(1, 1, 0) => 0
 
+fn tiltedSquaresIn(size: Int, box: Int, total: Int) -> Int
+    ? "Spec for a full map at any rotation: a box of side b holds b squares"
+      "(one aligned, b - 1 tilted) and fits in (n - b)^2 places, for b = 1 .. n - 1."
+    gap = size - box
+    match gap <= 0
+        true -> total
+        false -> tiltedSquaresIn(size, box + 1, total + box * gap * gap)
+
+verify tiltedSquaresIn
+    tiltedSquaresIn(7, 1, 0) => 196
+    tiltedSquaresIn(1, 1, 0) => 0
+
+verify solve law fullForestAtAnyRotationMatchesTheFormula
+    given size: Int = 1..7
+    solve(fullForest(treeLine(size, []), size, [])).anyRotation => tiltedSquaresIn(size, 1, 0)
+
+verify solve law rotationOnlyAddsSquares
+    given map: String = ["#...#\n.....\n..#.#\n.....\n#.#.#", ".##..\n.##.#\n.....\n#.##.\n..##.", "..#....\n....#..\n.#....#\n...#...\n#....#.\n..#....\n....#..", "#..#.\n.##..\n.##.#\n#..#."]
+    solve(map).aligned <= solve(map).anyRotation holds
+
 verify solve law fullForestMatchesTheFormula
     given size: Int = 1..7
-    solve(fullForest(treeLine(size, []), size, [])) => squaresIn(size, 1, 0)
+    solve(fullForest(treeLine(size, []), size, [])).aligned => squaresIn(size, 1, 0)
 
 fn mirrored(lines: List<String>, done: List<String>) -> List<String>
     ? "Each line reversed, left to right."
@@ -185,5 +264,6 @@ verify inputPath
 fn main() -> Result<Unit, String>
     ? "Reads the tree map and prints how many squares it holds."
     ! [Args.get, Disk.readText, Console.print]
-    squares = solve(Disk.readText(inputPath(Args.get()))?)
-    Result.Ok(Console.print("Part 1: {squares}"))
+    answer = solve(Disk.readText(inputPath(Args.get()))?)
+    Console.print("Part 1: {answer.aligned}")
+    Result.Ok(Console.print("Part 2: {answer.anyRotation}"))
