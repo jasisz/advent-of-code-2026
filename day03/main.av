@@ -72,6 +72,14 @@ verify closesSquare
     closesSquare({(2, 0) => true, (2, 2) => true}, 0, 0, 2) => 1
     closesSquare({(2, 0) => true}, 0, 0, 2) => 0
 
+verify closesSquare law isAnUprightTiltedEdge
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(2, 0) => true, (2, 2) => true}, {(2, 0) => true}]
+    given row: Int = 0..2
+    given left: Int = 0..2
+    given right: Int = 0..3
+    when right > left
+    closesSquare(forest, row, left, right) => tiltedEdge(forest, row, left, 0, right - left)
+
 fn countSquares(rows: List<List<Int>>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
     ? "Counts every square by its top edge, row by row."
     match rows
@@ -81,6 +89,15 @@ fn countSquares(rows: List<List<Int>>, row: Int, forest: Map<Tuple<Int, Int>, Bo
 verify countSquares
     countSquares([], 0, {}, 0) => 0
     countSquares([[1, 0], [1, 0]], 0, {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}, 0) => 1
+
+verify countSquares law carriesTheTotal
+    given rows: List<List<Int>> = [[], [[1, 0], [1, 0]]]
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}]
+    given row: Int = [0, 1]
+    given total: Int = [0, 3]
+    given k: Int = [-1, 2]
+    using [countPairs.carriesTheTotal]
+    countSquares(rows, row, forest, total + k) => countSquares(rows, row, forest, total) + k
 
 fn countPairs(cols: List<Int>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
     ? "Every pair of trees in one row; `cols` is rightmost first."
@@ -92,6 +109,15 @@ verify countPairs
     countPairs([], 0, {}, 0) => 0
     countPairs([2, 0], 0, {(2, 0) => true, (2, 2) => true}, 0) => 1
 
+verify countPairs law carriesTheTotal
+    given cols: List<Int> = [[], [2, 0], [3, 2, 0]]
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(2, 0) => true, (2, 2) => true}]
+    given row: Int = [0, 1]
+    given total: Int = [0, 4]
+    given k: Int = [-1, 0, 2]
+    using [countWithRight.carriesTheTotal]
+    countPairs(cols, row, forest, total + k) => countPairs(cols, row, forest, total) + k
+
 fn countWithRight(right: Int, lefts: List<Int>, row: Int, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
     ? "Pairs one tree with every tree to its left in the same row."
     match lefts
@@ -101,6 +127,15 @@ fn countWithRight(right: Int, lefts: List<Int>, row: Int, forest: Map<Tuple<Int,
 verify countWithRight
     countWithRight(2, [], 0, {}, 0) => 0
     countWithRight(2, [1, 0], 0, {(2, 0) => true, (2, 2) => true}, 0) => 1
+
+verify countWithRight law carriesTheTotal
+    given right: Int = [2, 3]
+    given lefts: List<Int> = [[], [1, 0], [2]]
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(2, 0) => true, (2, 2) => true}]
+    given row: Int = [0, 1]
+    given total: Int = [0, 4]
+    given k: Int = [-1, 0, 2]
+    countWithRight(right, lefts, row, forest, total + k) => countWithRight(right, lefts, row, forest, total) + k
 
 record Answer
     aligned: Int
@@ -122,6 +157,13 @@ verify tiltedEdge
     tiltedEdge({(2, -1) => true}, 0, 0, 1, 2) => 0
     tiltedEdge({(0, 2) => true, (2, 2) => true}, 0, 0, 2, 0) => 0
 
+verify tiltedEdge law onlyTheCanonicalDirection
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(2, 0) => true, (2, 2) => true}]
+    given down: Int = -2..2
+    given across: Int = -2..1
+    when across <= 0
+    tiltedEdge(forest, 0, 0, down, across) => 0
+
 fn edgeBetween(forest: Map<Tuple<Int, Int>, Bool>, from: Tuple<Int, Int>, to: Tuple<Int, Int>) -> Int
     ? "Tries the two trees as a canonical edge, from `from` to `to`."
     match from
@@ -131,6 +173,12 @@ fn edgeBetween(forest: Map<Tuple<Int, Int>, Bool>, from: Tuple<Int, Int>, to: Tu
 verify edgeBetween
     edgeBetween({(2, 0) => true, (2, 2) => true}, (0, 0), (0, 2)) => 1
     edgeBetween({(2, 0) => true, (2, 2) => true}, (0, 2), (0, 0)) => 0
+
+verify edgeBetween law notFromATreeToItself
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(0, 0) => true}]
+    given row: Int = [0, 1]
+    given col: Int = [0, 2]
+    edgeBetween(forest, (row, col), (row, col)) => 0
 
 fn countAnyRotation(trees: List<Tuple<Int, Int>>, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
     ? "Counts every square once, by its canonical edge, over every pair of trees."
@@ -142,6 +190,14 @@ verify countAnyRotation
     countAnyRotation([], {}, 0) => 0
     countAnyRotation([(0, 0), (0, 1), (1, 0), (1, 1)], {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}, 0) => 1
 
+verify countAnyRotation law carriesTheTotal
+    given trees: List<Tuple<Int, Int>> = [[], [(0, 0), (0, 1)], [(0, 0), (0, 1), (1, 0), (1, 1)]]
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(0, 0) => true, (0, 1) => true, (1, 0) => true, (1, 1) => true}]
+    given total: Int = [0, 3]
+    given k: Int = [-1, 2]
+    using [countEdgesFrom.carriesTheTotal]
+    countAnyRotation(trees, forest, total + k) => countAnyRotation(trees, forest, total) + k
+
 fn countEdgesFrom(tree: Tuple<Int, Int>, others: List<Tuple<Int, Int>>, forest: Map<Tuple<Int, Int>, Bool>, total: Int) -> Int
     ? "Pairs one tree with each of the others, trying the edge both ways."
     match others
@@ -151,6 +207,14 @@ fn countEdgesFrom(tree: Tuple<Int, Int>, others: List<Tuple<Int, Int>>, forest: 
 verify countEdgesFrom
     countEdgesFrom((0, 0), [], {}, 0) => 0
     countEdgesFrom((0, 2), [(0, 0)], {(2, 0) => true, (2, 2) => true}, 0) => 1
+
+verify countEdgesFrom law carriesTheTotal
+    given tree: Tuple<Int, Int> = [(0, 0), (0, 2)]
+    given others: List<Tuple<Int, Int>> = [[], [(0, 0)], [(2, 0), (2, 2)]]
+    given forest: Map<Tuple<Int, Int>, Bool> = [{}, {(2, 0) => true, (2, 2) => true}]
+    given total: Int = [0, 3]
+    given k: Int = [-1, 2]
+    countEdgesFrom(tree, others, forest, total + k) => countEdgesFrom(tree, others, forest, total) + k
 
 fn solve(text: String) -> Answer
     ? "Part 1 counts grid-aligned squares, part 2 squares at any rotation."
