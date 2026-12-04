@@ -1,7 +1,7 @@
 module Day04
     intent =
         "Advent of Code 2026, day 4: Perilous Pier."
-        "Finds the fewest printer instructions that reprint each damaged barcode."
+        "Finds the fewest printer instructions that reprint each damaged barcode, then the whole document as one barcode."
     exposes [unify, overlay, repeatsEvery, cost, solve, main]
     effects [Args.get, Console.print, Disk.readText]
 
@@ -14,6 +14,10 @@ decision OverlayChunks
     chosen = "OverlayChunks"
     rejected = ["TryEveryInstructionList"]
     impacts = [repeatsEvery, cost]
+
+record Answer
+    perLine: Int
+    asOne: Int
 
 fn unify(a: String, b: String) -> Option<String>
     ? "One printed color that matches both readings, if there is one: '?' matches anything."
@@ -179,12 +183,30 @@ verify total
     total([], 0) => 0
     total(["rgbrgbrgbr", "", "?rv "], 0) => 5
 
-fn solve(text: String) -> Int
-    ? "The total number of instructions to reprint every barcode in the list."
-    total(String.split(text, "\n"), 0)
+fn unwrap(lines: List<String>, pieces: List<String>) -> String
+    ? "The lines glued back into the one long barcode they were cut from."
+    match lines
+        [] -> String.join(List.reverse(pieces), "")
+        [line, ..rest] -> unwrap(rest, List.prepend(String.trim(line), pieces))
+
+verify unwrap
+    unwrap([], []) => ""
+    unwrap(["rro??", "", "?g "], []) => "rro???g"
+
+verify cost law gluingNeverMakesItCheaper
+    given left: String = ["", "r", "rro??", "?y??v?or", "o??v???y", "rgbrgbrgbr"]
+    given right: String = ["", "?g", "??r?????", "yy?v?o", "bvbgbvbg", "rgbrg"]
+    Bool.and(cost("{left}{right}") >= cost(left), cost("{left}{right}") >= cost(right)) => true
+
+fn solve(text: String) -> Answer
+    ? "Part 1 reprints every line as its own barcode, part 2 the whole document as one barcode."
+    lines = String.split(text, "\n")
+    Answer(perLine = total(lines, 0), asOne = cost(unwrap(lines, [])))
 
 verify solve
-    solve("rgbrgbrgbr\n?rv\no??v???y\n??bg?v??\n??b?????\n???\n") => 16
+    solve("rgbrgbrgbr\n?rv\no??v???y\n??bg?v??\n??b?????\n???\n").perLine => 16
+    solve("rro??\n?g\n?g???\n??r?????\n??g?\n??\nyy?v?o\n???v\nb?g??\n?y??v?or\n????r?o\n??\n?????\n?r??v?r\n").asOne => 16
+    solve("") => Answer(perLine = 0, asOne = 1)
 
 fn inputPath(args: List<String>) -> String
     ? "The first CLI argument, or input.txt."
@@ -197,7 +219,8 @@ verify inputPath
     inputPath(["example.txt"]) => "example.txt"
 
 fn main() -> Result<Unit, String>
-    ? "Reads the puzzle input and prints the answer."
+    ? "Reads the puzzle input and prints both answers."
     ! [Args.get, Console.print, Disk.readText]
-    text = Disk.readText(inputPath(Args.get()))?
-    Result.Ok(Console.print("Part 1: {solve(text)}"))
+    answer = solve(Disk.readText(inputPath(Args.get()))?)
+    Console.print("Part 1: {answer.perLine}")
+    Result.Ok(Console.print("Part 2: {answer.asOne}"))
