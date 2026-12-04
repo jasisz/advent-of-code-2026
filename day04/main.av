@@ -21,13 +21,29 @@ record Answer
 
 fn unify(a: String, b: String) -> Option<String>
     ? "One printed color that matches both readings, if there is one: '?' matches anything."
+    match a == b
+        true -> Option.Some(a)
+        false -> unifyUnequal(a, b)
+
+fn unifyUnequal(a: String, b: String) -> Option<String>
+    ? "Two different readings unify only when one of them is '?'."
     match a
         "?" -> Option.Some(b)
-        _ -> match b
-            "?" -> Option.Some(a)
-            _ -> match a == b
-                true -> Option.Some(a)
-                false -> Option.None
+        _ -> unifyKnown(a, b)
+
+verify unifyUnequal
+    unifyUnequal("?", "r") => Option.Some("r")
+    unifyUnequal("r", "g") => Option.None
+
+fn unifyKnown(a: String, b: String) -> Option<String>
+    ? "A known color unifies with a different reading only when that one is '?'."
+    match b
+        "?" -> Option.Some(a)
+        _ -> Option.None
+
+verify unifyKnown
+    unifyKnown("r", "?") => Option.Some("r")
+    unifyKnown("r", "g") => Option.None
 
 verify unify
     unify("?", "r") => Option.Some("r")
@@ -65,12 +81,15 @@ verify overlay
 verify overlay law chunkOrderDoesNotMatter
     given a: List<String> = [["?", "?"], ["r", "?"], ["?", "g"], ["r", "g"], ["b", "b"]]
     given b: List<String> = [["?", "?"], ["r", "?"], ["?", "g"], ["g", "r"], ["b"]]
+    given done: List<String> = [[], ["v"]]
     when List.len(a) == List.len(b)
-    overlay(a, b, []) => overlay(b, a, [])
+    induction a
+    using [unify.isSymmetric]
+    overlay(a, b, done) => overlay(b, a, done)
 
 fn repeatsEvery(cells: List<String>, period: Int) -> Bool
     ? "Whether a printer given period instructions can reproduce the barcode."
-    fitsChunks(List.drop(cells, period), period, List.take(cells, period))
+    fitsChunks(List.drop(cells, period), period, period - 1, List.take(cells, period))
 
 verify repeatsEvery
     repeatsEvery(String.chars("rgbrgbrgbr"), 3) => true
@@ -79,22 +98,25 @@ verify repeatsEvery
     repeatsEvery(String.chars("o??v???y"), 4) => false
     repeatsEvery(String.chars("o??v???y"), 5) => true
 
-fn fitsChunks(cells: List<String>, period: Int, template: List<String>) -> Bool
+fn fitsChunks(cells: List<String>, period: Int, skip: Int, template: List<String>) -> Bool
     ? "Overlays the remaining chunks of period colors onto the template, one at a time."
     match cells
         [] -> true
-        _ -> match overlay(template, List.take(cells, period), [])
+        [_, ..rest] -> match overlay(template, List.take(cells, period), [])
             Option.None -> false
-            Option.Some(merged) -> fitsChunks(List.drop(cells, period), period, merged)
+            Option.Some(merged) -> fitsChunks(List.drop(rest, skip), period, skip, merged)
 
 verify fitsChunks
-    fitsChunks([], 2, ["r", "g"]) => true
-    fitsChunks(["?", "g", "r"], 2, ["r", "?"]) => true
-    fitsChunks(["g"], 2, ["r", "?"]) => false
+    fitsChunks([], 2, 1, ["r", "g"]) => true
+    fitsChunks(["?", "g", "r"], 2, 1, ["r", "?"]) => true
+    fitsChunks(["g"], 2, 1, ["r", "?"]) => false
 
 fn cost(barcode: String) -> Int
     ? "The fewest instructions that reprint the barcode."
-    shortestFrom(String.chars(barcode), 1)
+    cells = String.chars(barcode)
+    match cells
+        [] -> 1
+        [_, ..rest] -> shortestFrom(cells, 1, rest)
 
 verify cost
     cost("rgbrgbrgbr") => 3
@@ -105,18 +127,62 @@ verify cost
     cost("???") => 1
     cost("") => 1
 
-fn shortestFrom(cells: List<String>, period: Int) -> Int
-    ? "The shortest period, from period upwards, that reproduces the barcode; its full length always does."
-    match period >= List.len(cells)
-        true -> period
-        false -> match repeatsEvery(cells, period)
+fn shortestFrom(cells: List<String>, period: Int, ahead: List<String>) -> Int
+    ? "The shortest period that reproduces the barcode, trying period and one more for each cell ahead; the last one tried is never tested, since a barcode always fits its own length."
+    match ahead
+        [] -> period
+        [_, ..rest] -> match repeatsEvery(cells, period)
             true -> period
-            false -> shortestFrom(cells, period + 1)
+            false -> shortestFrom(cells, period + 1, rest)
 
 verify shortestFrom
-    shortestFrom([], 1) => 1
-    shortestFrom(["r", "g"], 1) => 2
-    shortestFrom(["r", "r"], 1) => 1
+    shortestFrom([], 1, []) => 1
+    shortestFrom(["r", "g"], 1, ["g"]) => 2
+    shortestFrom(["r", "r"], 1, ["r"]) => 1
+
+verify shortestFrom law neverBelowTheFirstTry
+    given cells: List<String> = [["r", "g"], ["r", "r"], ["?", "r", "v"]]
+    given period: Int = [1, 2]
+    given ahead: List<String> = [[], ["g"], ["r", "v"]]
+    shortestFrom(cells, period, ahead) >= period => true
+
+verify shortestFrom law neverPastTheLastTry
+    given cells: List<String> = [["r", "g"], ["r", "r"], ["?", "r", "v"]]
+    given period: Int = [1, 2]
+    given ahead: List<String> = [[], ["g"], ["r", "v"]]
+    shortestFrom(cells, period, ahead) <= period + List.len(ahead) => true
+
+verify shortestFrom law stopsOnAFitOrAtTheEnd
+    given cells: List<String> = [["r", "g"], ["r", "r"], ["?", "r", "v"], String.chars("o??v???y")]
+    given period: Int = [1, 2, 3]
+    given ahead: List<String> = [[], ["g"], ["r", "v"], ["?", "?", "?", "?"]]
+    Bool.or(repeatsEvery(cells, shortestFrom(cells, period, ahead)), shortestFrom(cells, period, ahead) == period + List.len(ahead)) => true
+
+verify shortestFrom law skipsOnlyMisfits
+    given cells: List<String> = [["r", "g"], ["r", "r"], ["?", "r", "v"], String.chars("o??v???y"), String.chars("??bg?v??")]
+    given period: Int = [1, 2, 3]
+    given ahead: List<String> = [[], ["g"], ["r", "v"], ["?", "?", "?", "?"], ["?", "?", "?", "?", "?", "?", "?"]]
+    given shorter: Int = 1..8
+    because Bool.or(shorter == period, shorter != period)
+    Bool.or(Bool.or(shorter < period, shorter >= shortestFrom(cells, period, ahead)), repeatsEvery(cells, shorter) == false) => true
+
+fn leftover(cells: List<String>) -> List<String>
+    ? "Spec helper: what is left after dropping as many cells as the list has."
+    List.drop(cells, List.len(cells))
+
+verify leftover
+    leftover([]) => []
+    leftover(["r", "g"]) => []
+
+verify leftover law isAlwaysEmpty
+    given cells: List<String> = [[], ["r"], ["?", "r", "v"]]
+    induction cells
+    List.drop(cells, List.len(cells)) => []
+
+verify repeatsEvery law wholeBarcodeAlwaysFits
+    given cells: List<String> = [[], ["r"], ["?", "r", "v"], String.chars("o??v???y")]
+    using [leftover.isAlwaysEmpty]
+    repeatsEvery(cells, List.len(cells)) => true
 
 fn printed(instructions: List<String>, length: Int, tape: List<String>) -> List<String>
     ? "Spec for the printer: repeats the instructions onto the tape until it is length colors long."
@@ -144,17 +210,23 @@ verify cost law atLeastOne
     cost(barcode) >= 1 => true
 
 verify cost law neverMoreThanTheBarcode
-    given barcode: String = ["?", "r", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv"]
-    cost(barcode) <= String.len(barcode) => true
+    given barcode: String = ["", "?", "r", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv"]
+    when List.len(String.chars(barcode)) > 0
+    using [shortestFrom.neverPastTheLastTry]
+    cost(barcode) <= List.len(String.chars(barcode)) => true
 
 verify cost law itsInstructionsReprintTheBarcode
     given barcode: String = ["", "?", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv"]
+    because Bool.or(repeatsEvery(String.chars(barcode), cost(barcode)), cost(barcode) == List.len(String.chars(barcode)))
+    using [shortestFrom.stopsOnAFitOrAtTheEnd, repeatsEvery.wholeBarcodeAlwaysFits]
     repeatsEvery(String.chars(barcode), cost(barcode)) => true
 
 verify cost law nothingShorterWorks
     given barcode: String = ["???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv", "bb?b?bbv"]
-    given period: Int = 1..8
-    when period < cost(barcode)
+    given period: Int = -1..8
+    when Bool.and(period >= 1, period < cost(barcode))
+    because Bool.or(Bool.or(period < 1, period >= cost(barcode)), repeatsEvery(String.chars(barcode), period) == false)
+    using [shortestFrom.skipsOnlyMisfits]
     repeatsEvery(String.chars(barcode), period) => false
 
 verify cost law printedBarcodeCostsAtMostItsInstructions
