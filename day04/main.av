@@ -1,0 +1,203 @@
+module Day04
+    intent =
+        "Advent of Code 2026, day 4: Perilous Pier."
+        "Finds the fewest printer instructions that reprint each damaged barcode."
+    exposes [unify, overlay, repeatsEvery, cost, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+decision OverlayChunks
+    date = "2026-12-04"
+    reason =
+        "The printer repeats its instructions, so p instructions print a barcode whose every chunk of p colors is the same."
+        "Cut the barcode into chunks of p and lay them on top of each other: a '?' takes any color, two known colors must match."
+        "If every chunk fits, the overlay itself is a working set of instructions, and the shortest p that fits is the cost."
+    chosen = "OverlayChunks"
+    rejected = ["TryEveryInstructionList"]
+    impacts = [repeatsEvery, cost]
+
+fn unify(a: String, b: String) -> Option<String>
+    ? "One printed color that matches both readings, if there is one: '?' matches anything."
+    match a
+        "?" -> Option.Some(b)
+        _ -> match b
+            "?" -> Option.Some(a)
+            _ -> match a == b
+                true -> Option.Some(a)
+                false -> Option.None
+
+verify unify
+    unify("?", "r") => Option.Some("r")
+    unify("g", "?") => Option.Some("g")
+    unify("?", "?") => Option.Some("?")
+    unify("b", "b") => Option.Some("b")
+    unify("b", "v") => Option.None
+
+verify unify law isSymmetric
+    given a: String = ["?", "r", "o", "y", "g", "b", "v"]
+    given b: String = ["?", "r", "o", "y", "g", "b", "v"]
+    unify(a, b) => unify(b, a)
+
+verify unify law questionMarkIsNeutral
+    given a: String = ["?", "r", "o", "y", "g", "b", "v"]
+    unify("?", a) => Option.Some(a)
+
+fn overlay(template: List<String>, chunk: List<String>, done: List<String>) -> Option<List<String>>
+    ? "Lays a chunk over the template color by color, after the colors already done (newest first); a shorter chunk leaves the template's tail alone."
+    match template
+        [] -> Option.Some(List.reverse(done))
+        [first, ..rest] -> match chunk
+            [] -> Option.Some(List.concat(List.reverse(done), template))
+            [color, ..colors] -> match unify(first, color)
+                Option.None -> Option.None
+                Option.Some(both) -> overlay(rest, colors, List.prepend(both, done))
+
+verify overlay
+    overlay([], [], []) => Option.Some([])
+    overlay(["?", "r"], ["v", "?"], []) => Option.Some(["v", "r"])
+    overlay(["v", "?", "?"], ["?", "y"], []) => Option.Some(["v", "y", "?"])
+    overlay(["v", "r"], ["r", "r"], []) => Option.None
+    overlay(["?"], [], ["g"]) => Option.Some(["g", "?"])
+
+verify overlay law chunkOrderDoesNotMatter
+    given a: List<String> = [["?", "?"], ["r", "?"], ["?", "g"], ["r", "g"], ["b", "b"]]
+    given b: List<String> = [["?", "?"], ["r", "?"], ["?", "g"], ["g", "r"], ["b"]]
+    when List.len(a) == List.len(b)
+    overlay(a, b, []) => overlay(b, a, [])
+
+fn repeatsEvery(cells: List<String>, period: Int) -> Bool
+    ? "Whether a printer given period instructions can reproduce the barcode."
+    fitsChunks(List.drop(cells, period), period, List.take(cells, period))
+
+verify repeatsEvery
+    repeatsEvery(String.chars("rgbrgbrgbr"), 3) => true
+    repeatsEvery(String.chars("rgbrgbrgbr"), 2) => false
+    repeatsEvery(String.chars("?rv"), 2) => true
+    repeatsEvery(String.chars("o??v???y"), 4) => false
+    repeatsEvery(String.chars("o??v???y"), 5) => true
+
+fn fitsChunks(cells: List<String>, period: Int, template: List<String>) -> Bool
+    ? "Overlays the remaining chunks of period colors onto the template, one at a time."
+    match cells
+        [] -> true
+        _ -> match overlay(template, List.take(cells, period), [])
+            Option.None -> false
+            Option.Some(merged) -> fitsChunks(List.drop(cells, period), period, merged)
+
+verify fitsChunks
+    fitsChunks([], 2, ["r", "g"]) => true
+    fitsChunks(["?", "g", "r"], 2, ["r", "?"]) => true
+    fitsChunks(["g"], 2, ["r", "?"]) => false
+
+fn cost(barcode: String) -> Int
+    ? "The fewest instructions that reprint the barcode."
+    shortestFrom(String.chars(barcode), 1)
+
+verify cost
+    cost("rgbrgbrgbr") => 3
+    cost("?rv") => 2
+    cost("o??v???y") => 5
+    cost("??bg?v??") => 4
+    cost("??b?????") => 1
+    cost("???") => 1
+    cost("") => 1
+
+fn shortestFrom(cells: List<String>, period: Int) -> Int
+    ? "The shortest period, from period upwards, that reproduces the barcode; its full length always does."
+    match period >= List.len(cells)
+        true -> period
+        false -> match repeatsEvery(cells, period)
+            true -> period
+            false -> shortestFrom(cells, period + 1)
+
+verify shortestFrom
+    shortestFrom([], 1) => 1
+    shortestFrom(["r", "g"], 1) => 2
+    shortestFrom(["r", "r"], 1) => 1
+
+fn printed(instructions: List<String>, length: Int, tape: List<String>) -> List<String>
+    ? "Spec for the printer: repeats the instructions onto the tape until it is length colors long."
+    match instructions
+        [] -> []
+        _ -> match List.len(tape) >= length
+            true -> List.take(tape, length)
+            false -> printed(instructions, length, List.concat(tape, instructions))
+
+verify printed
+    printed([], 3, []) => []
+    printed(["r", "g", "b"], 10, []) => String.chars("rgbrgbrgbr")
+    printed(["v", "r"], 3, []) => String.chars("vrv")
+
+fn blot(cells: List<String>, at: Int) -> List<String>
+    ? "Spec helper: the barcode with the color at position at smudged to '?'."
+    List.concat(List.take(cells, at), List.prepend("?", List.drop(cells, at + 1)))
+
+verify blot
+    blot(["r", "g", "b"], 1) => ["r", "?", "b"]
+    blot(["r"], 0) => ["?"]
+
+verify cost law atLeastOne
+    given barcode: String = ["", "?", "r", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b"]
+    cost(barcode) >= 1 => true
+
+verify cost law neverMoreThanTheBarcode
+    given barcode: String = ["?", "r", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv"]
+    cost(barcode) <= String.len(barcode) => true
+
+verify cost law itsInstructionsReprintTheBarcode
+    given barcode: String = ["", "?", "???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv"]
+    repeatsEvery(String.chars(barcode), cost(barcode)) => true
+
+verify cost law nothingShorterWorks
+    given barcode: String = ["???", "rgbrgbrgbr", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv", "bb?b?bbv"]
+    given period: Int = 1..8
+    when period < cost(barcode)
+    repeatsEvery(String.chars(barcode), period) => false
+
+verify cost law printedBarcodeCostsAtMostItsInstructions
+    given instructions: String = ["r", "rg", "rgb", "vrr", "ovyvo", "bvbg", "rogybv"]
+    given length: Int = 1..12
+    cost(String.join(printed(String.chars(instructions), length, []), "")) <= String.len(instructions) => true
+
+verify cost law readingBackwardsCostsTheSame
+    given barcode: String = ["", "?rv", "o??v???y", "??bg?v??", "ryryry?b", "rogybv", "bb?b?bbv", "rgbrgbrgbr"]
+    cost(String.join(List.reverse(String.chars(barcode)), "")) => cost(barcode)
+
+verify cost law smudgingNeverCostsMore
+    given barcode: String = ["rgbrgbrgbr", "o??v???y", "??bg?v??", "ryryry?b", "rogybv", "bb?b?bbv"]
+    given at: Int = 0..9
+    cost(String.join(blot(String.chars(barcode), at), "")) <= cost(barcode) => true
+
+fn total(lines: List<String>, sum: Int) -> Int
+    ? "Adds up the cost of every non-blank barcode."
+    match lines
+        [] -> sum
+        [line, ..rest] -> match String.trim(line)
+            "" -> total(rest, sum)
+            barcode -> total(rest, sum + cost(barcode))
+
+verify total
+    total([], 0) => 0
+    total(["rgbrgbrgbr", "", "?rv "], 0) => 5
+
+fn solve(text: String) -> Int
+    ? "The total number of instructions to reprint every barcode in the list."
+    total(String.split(text, "\n"), 0)
+
+verify solve
+    solve("rgbrgbrgbr\n?rv\no??v???y\n??bg?v??\n??b?????\n???\n") => 16
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the puzzle input and prints the answer."
+    ! [Args.get, Console.print, Disk.readText]
+    text = Disk.readText(inputPath(Args.get()))?
+    Result.Ok(Console.print("Part 1: {solve(text)}"))
