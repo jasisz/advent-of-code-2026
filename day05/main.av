@@ -1,0 +1,375 @@
+module Day05
+    intent =
+        "Advent of Code 2026, day 5: Rhythmic Factory."
+        "Sums every number a fancy microwave can show after a few button presses."
+    exposes [parseButton, press, reachable, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+decision SpreadOnlyFromNewNumbers
+    date = "2026-12-05"
+    reason =
+        "The question is about at most n presses, so a number reached early is also reached within every later bound."
+        "Its next numbers were already tried in the round that found it, so pressing buttons on it again finds nothing new."
+        "Each round therefore presses buttons only on the numbers that are new in it, and keeps everything seen in one set."
+    chosen = "FrontierOfNewNumbers"
+    rejected = ["EveryPressSequence"]
+    impacts = [reachable]
+
+type Button
+    Append(Int)
+    Times(Int)
+    DividedBy(Int)
+    Replace(Int, Int)
+    Octal
+    Backspace
+
+fn parseButton(label: String) -> Result<Button, String>
+    ? "One button from its label, with or without the brackets."
+    text = String.trim(String.replace(String.replace(label, "[", ""), "]", ""))
+    match text
+        "oct" -> Result.Ok(Button.Octal)
+        "bksp" -> Result.Ok(Button.Backspace)
+        _ -> match String.startsWith(text, "*")
+            true -> Result.Ok(Button.Times(number(String.slice(text, 1, String.len(text)))?))
+            false -> match String.startsWith(text, "/")
+                true -> Result.Ok(Button.DividedBy(number(String.slice(text, 1, String.len(text)))?))
+                false -> parseDigits(text, String.split(text, "->"))
+
+verify parseButton
+    parseButton("[9]") => Result.Ok(Button.Append(9))
+    parseButton("[*11]") => Result.Ok(Button.Times(11))
+    parseButton("[/2]") => Result.Ok(Button.DividedBy(2))
+    parseButton("[1->9]") => Result.Ok(Button.Replace(1, 9))
+    parseButton("[oct]") => Result.Ok(Button.Octal)
+    parseButton("[bksp]") => Result.Ok(Button.Backspace)
+    parseButton("[12->9]") => Result.Err("not a digit: '12'")
+    parseButton("") => Result.Err("not a number: ''")
+    parseButton("[clock]") => Result.Err("not a number: 'clock'")
+
+fn parseDigits(text: String, parts: List<String>) -> Result<Button, String>
+    ? "A digit button: either a number to append or a digit replacement A->B."
+    match parts
+        [from, to] -> Result.Ok(Button.Replace(singleDigit(from)?, singleDigit(to)?))
+        _ -> Result.Ok(Button.Append(number(text)?))
+
+verify parseDigits
+    parseDigits("1->9", ["1", "9"]) => Result.Ok(Button.Replace(1, 9))
+    parseDigits("", [""]) => Result.Err("not a number: ''")
+    parseDigits("42", ["42"]) => Result.Ok(Button.Append(42))
+    parseDigits("x->9", ["x", "9"]) => Result.Err("not a number: 'x'")
+
+fn number(text: String) -> Result<Int, String>
+    ? "A whole number that is not negative."
+    match Int.fromString(text)
+        Result.Ok(value) -> match value >= 0
+            true -> Result.Ok(value)
+            false -> Result.Err("not a number: '{text}'")
+        Result.Err(_) -> Result.Err("not a number: '{text}'")
+
+verify number
+    number("7") => Result.Ok(7)
+    number("-7") => Result.Err("not a number: '-7'")
+    number("") => Result.Err("not a number: ''")
+
+fn singleDigit(text: String) -> Result<Int, String>
+    ? "A single decimal digit."
+    value = number(text)?
+    match value <= 9
+        true -> Result.Ok(value)
+        false -> Result.Err("not a digit: '{text}'")
+
+verify singleDigit
+    singleDigit("0") => Result.Ok(0)
+    singleDigit("9") => Result.Ok(9)
+    singleDigit("10") => Result.Err("not a digit: '10'")
+
+fn parseButtons(labels: List<String>, buttons: List<Button>) -> Result<List<Button>, String>
+    ? "Every button on the panel, in order."
+    match labels
+        [] -> Result.Ok(List.reverse(buttons))
+        [label, ..rest] -> match String.trim(label)
+            "" -> parseButtons(rest, buttons)
+            text -> parseButtons(rest, List.prepend(parseButton(text)?, buttons))
+
+verify parseButtons
+    parseButtons([], []) => Result.Ok([])
+    parseButtons(["[9]", "", "[oct]"], []) => Result.Ok([Button.Append(9), Button.Octal])
+    parseButtons(["[9]", "[?]"], []) => Result.Err("not a number: '?'")
+
+fn press(value: Int, button: Button) -> Result<Int, String>
+    ? "The number on the screen after pressing the button."
+    match button
+        Button.Append(digits) -> Result.Ok(appended(value, digits))
+        Button.Times(by) -> Result.Ok(value * by)
+        Button.DividedBy(by) -> Int.div(value, by)
+        Button.Replace(from, to) -> Result.Ok(replaced(value, from, to))
+        Button.Octal -> Result.Ok(octal(value))
+        Button.Backspace -> Result.Ok(Int.div(value, 10))
+
+verify press
+    press(3, Button.Append(3)) => Result.Ok(33)
+    press(0, Button.Append(3)) => Result.Ok(3)
+    press(0, Button.Times(11)) => Result.Ok(0)
+    press(123, Button.Times(11)) => Result.Ok(1353)
+    press(118, Button.DividedBy(7)) => Result.Ok(16)
+    press(16, Button.DividedBy(7)) => Result.Ok(2)
+    press(101, Button.Replace(1, 8)) => Result.Ok(808)
+    press(0, Button.Replace(0, 8)) => Result.Ok(8)
+    press(108, Button.Replace(1, 0)) => Result.Ok(8)
+    press(123, Button.Octal) => Result.Ok(173)
+    press(173, Button.Octal) => Result.Ok(255)
+    press(26, Button.Backspace) => Result.Ok(2)
+    press(2, Button.Backspace) => Result.Ok(0)
+    press(0, Button.Backspace) => Result.Ok(0)
+    press(5, Button.DividedBy(0)) => Result.Err("division by zero")
+
+verify press law backspaceUndoesADigit
+    given value: Int = [0, 1, 9, 26, 118, 4096]
+    given digit: Int = 0..9
+    press(press(value, Button.Append(digit))?, Button.Backspace) => Result.Ok(value)
+
+verify press law timesThenDividedByIsANoOp
+    given value: Int = [0, 1, 9, 26, 118, 4096]
+    given by: Int = 1..9
+    press(press(value, Button.Times(by))?, Button.DividedBy(by)) => Result.Ok(value)
+
+verify press law octalNeverShrinks
+    given value: Int = [0, 1, 7, 8, 63, 64, 123, 4096, 99999]
+    press(value, Button.Octal)? >= value => true
+
+fn appended(value: Int, digits: Int) -> Int
+    ? "The digits written after the value; a screen showing 0 shows just the digits."
+    match value
+        0 -> digits
+        _ -> shifted(value, digits) + digits
+
+verify appended
+    appended(0, 9) => 9
+    appended(9, 9) => 99
+    appended(12, 345) => 12345
+    appended(12, 0) => 120
+
+fn shifted(value: Int, digits: Int) -> Int
+    ? "The value moved left by as many places as digits has."
+    match digits < 10
+        true -> value * 10
+        false -> shifted(value * 10, Int.div(digits, 10))
+
+verify shifted
+    shifted(12, 0) => 120
+    shifted(12, 345) => 12000
+
+fn replaced(value: Int, from: Int, to: Int) -> Int
+    ? "The value with every digit from written as to."
+    replacedFrom(value, from, to, 1, 0)
+
+verify replaced
+    replaced(101, 1, 8) => 808
+    replaced(0, 0, 8) => 8
+    replaced(108, 1, 0) => 8
+    replaced(4096, 7, 1) => 4096
+
+fn replacedFrom(value: Int, from: Int, to: Int, place: Int, done: Int) -> Int
+    ? "Replaces digits from the right; done holds the digits already written, below place."
+    match value < 10
+        true -> done + swapped(value, from, to) * place
+        false -> replacedFrom(Int.div(value, 10), from, to, place * 10, done + swapped(Int.mod(value, 10), from, to) * place)
+
+verify replacedFrom
+    replacedFrom(1, 1, 8, 100, 8) => 808
+    replacedFrom(10, 1, 8, 1, 0) => 80
+
+fn swapped(shown: Int, from: Int, to: Int) -> Int
+    ? "One digit, written as to if it is from."
+    match shown == from
+        true -> to
+        false -> shown
+
+verify swapped
+    swapped(1, 1, 8) => 8
+    swapped(2, 1, 8) => 2
+
+verify replaced law replacingADigitByItselfIsANoOp
+    given value: Int = [0, 1, 9, 26, 118, 4096, 1010]
+    given digit: Int = 0..9
+    when value >= 0
+    replaced(value, digit, digit) => value
+
+fn octal(value: Int) -> Int
+    ? "The octal digits of the value, read as a decimal number."
+    octalFrom(value, 1, 0)
+
+fn octalFrom(value: Int, place: Int, done: Int) -> Int
+    ? "Writes octal digits from the right; done holds the digits already written, below place."
+    match value < 8
+        true -> done + value * place
+        false -> octalFrom(Int.div(value, 8), place * 10, done + Int.mod(value, 8) * place)
+
+verify octalFrom
+    octalFrom(1, 10, 7) => 17
+    octalFrom(15, 1, 0) => 17
+
+verify octal
+    octal(0) => 0
+    octal(7) => 7
+    octal(8) => 10
+    octal(123) => 173
+    octal(173) => 255
+
+verify octal law readsBackAsBaseEight
+    given high: Int = [0, 1, 7, 15, 123]
+    given digit: Int = 0..7
+    when high + digit > 0
+    octal(high * 8 + digit) => octal(high) * 10 + digit
+
+fn pressAll(value: Int, buttons: List<Button>, found: Reach) -> Result<Reach, String>
+    ? "Presses every button once on the value; numbers not seen before join the next round."
+    match buttons
+        [] -> Result.Ok(found)
+        [button, ..rest] -> pressAll(value, rest, discover(press(value, button)?, found))
+
+verify pressAll
+    pressAll(9, [], Reach(seen = {}, fresh = {})) => Result.Ok(Reach(seen = {}, fresh = {}))
+    pressAll(9, [Button.DividedBy(0)], Reach(seen = {}, fresh = {})) => Result.Err("division by zero")
+    pressAll(9, [Button.Append(9), Button.Backspace], Reach(seen = {0 => Unit, 9 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit, 99 => Unit}, fresh = {99 => Unit}))
+
+record Reach
+    seen: Map<Int, Unit>
+    fresh: Map<Int, Unit>
+
+fn discover(value: Int, found: Reach) -> Reach
+    ? "Records one reached number; it is fresh only the first time."
+    match Map.has(found.seen, value)
+        true -> found
+        false -> Reach(seen = Map.set(found.seen, value, Unit), fresh = Map.set(found.fresh, value, Unit))
+
+verify discover
+    discover(4, Reach(seen = {4 => Unit}, fresh = {})) => Reach(seen = {4 => Unit}, fresh = {})
+    discover(5, Reach(seen = {4 => Unit}, fresh = {})) => Reach(seen = {4 => Unit, 5 => Unit}, fresh = {5 => Unit})
+
+fn spread(values: List<Int>, buttons: List<Button>, found: Reach) -> Result<Reach, String>
+    ? "One round of presses on every value."
+    match values
+        [] -> Result.Ok(found)
+        [value, ..rest] -> spread(rest, buttons, pressAll(value, buttons, found)?)
+
+verify spread
+    spread([], [Button.Octal], Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit}, fresh = {}))
+    spread([7], [Button.DividedBy(0)], Reach(seen = {0 => Unit}, fresh = {})) => Result.Err("division by zero")
+    spread([0], [Button.Append(9), Button.Octal], Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit}, fresh = {9 => Unit}))
+
+fn reachable(buttons: List<Button>, presses: Int) -> Result<Map<Int, Unit>, String>
+    ? "Every number the screen can show after at most this many presses, starting from 0."
+    rounds(Map.keys(start()), buttons, start(), presses)
+
+verify reachable
+    reachable([Button.Append(9)], 0) => Result.Ok({0 => Unit})
+    reachable([Button.Append(9)], 2) => Result.Ok({0 => Unit, 9 => Unit, 99 => Unit})
+    reachable([Button.Append(9), Button.DividedBy(0)], 2) => Result.Err("division by zero")
+
+fn start() -> Map<Int, Unit>
+    ? "The screen starts at 0."
+    {0 => Unit}
+
+verify start
+    start() => {0 => Unit}
+
+fn rounds(frontier: List<Int>, buttons: List<Button>, seen: Map<Int, Unit>, left: Int) -> Result<Map<Int, Unit>, String>
+    ? "Presses buttons on the newest numbers for each round left."
+    match left <= 0
+        true -> Result.Ok(seen)
+        false -> nextRound(spread(frontier, buttons, Reach(seen = seen, fresh = {}))?, buttons, left - 1)
+
+verify rounds
+    rounds([], [Button.Octal], {0 => Unit}, 3) => Result.Ok({0 => Unit})
+    rounds([0], [Button.DividedBy(0)], {0 => Unit}, 1) => Result.Err("division by zero")
+    rounds([0], [Button.Append(1)], {0 => Unit}, 1) => Result.Ok({0 => Unit, 1 => Unit})
+
+fn nextRound(found: Reach, buttons: List<Button>, left: Int) -> Result<Map<Int, Unit>, String>
+    ? "Goes on from the numbers the last round found."
+    rounds(Map.keys(found.fresh), buttons, found.seen, left)
+
+verify nextRound
+    nextRound(Reach(seen = {0 => Unit}, fresh = {}), [], 2) => Result.Ok({0 => Unit})
+    nextRound(Reach(seen = {0 => Unit, 4 => Unit}, fresh = {4 => Unit}), [Button.DividedBy(0)], 1) => Result.Err("division by zero")
+
+verify reachable law morePressesNeverLoseANumber
+    given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace], [Button.Append(1), Button.Backspace], [Button.Octal, Button.Append(8)]]
+    given presses: Int = 0..3
+    given value: Int = [0, 1, 2, 8, 9, 10, 11, 81, 88, 99]
+    when Map.has(reachable(buttons, presses)?, value)
+    Map.has(reachable(buttons, presses + 1)?, value) => true
+
+verify reachable law zeroIsAlwaysThere
+    given buttons: List<Button> = [[], [Button.Append(9), Button.Times(9)], [Button.Octal, Button.Backspace]]
+    given presses: Int = 0..3
+    Map.has(reachable(buttons, presses)?, 0) => true
+
+verify reachable law everyNewNumberIsOnePressFromAnOldOne
+    given presses: Int = 0..3
+    given value: Int = [1, 2, 4, 5, 8, 9, 11, 13, 36, 40, 49, 81, 89, 99, 119, 121, 143, 729, 819, 891, 999, 1000]
+    given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace]]
+    when Map.has(reachable(buttons, presses + 1)?, value)
+    Bool.or(Map.has(reachable(buttons, presses)?, value), onePressAway(Map.keys(reachable(buttons, presses)?), buttons, value)) => true
+
+fn onePressAway(values: List<Int>, buttons: List<Button>, target: Int) -> Bool
+    ? "Spec for one round: whether some button on some of the values shows the target."
+    match values
+        [] -> false
+        [value, ..rest] -> match anyButtonShows(value, buttons, target)
+            true -> true
+            false -> onePressAway(rest, buttons, target)
+
+verify onePressAway
+    onePressAway([], [Button.Octal], 0) => false
+    onePressAway([1, 9], [Button.Octal], 11) => true
+    onePressAway([1, 9], [Button.Octal], 12) => false
+
+fn anyButtonShows(value: Int, buttons: List<Button>, target: Int) -> Bool
+    ? "Whether one press of some button turns the value into the target."
+    match buttons
+        [] -> false
+        [button, ..rest] -> match press(value, button) == Result.Ok(target)
+            true -> true
+            false -> anyButtonShows(value, rest, target)
+
+verify anyButtonShows
+    anyButtonShows(9, [Button.Append(9), Button.Octal], 11) => true
+    anyButtonShows(9, [Button.Append(9)], 11) => false
+    anyButtonShows(9, [], 9) => false
+
+fn sum(values: List<Int>, total: Int) -> Int
+    ? "Adds the values up."
+    match values
+        [] -> total
+        [value, ..rest] -> sum(rest, total + value)
+
+verify sum
+    sum([], 0) => 0
+    sum([1, 2, 3], 4) => 10
+
+fn solve(text: String) -> Result<Int, String>
+    ? "The sum of every distinct number reachable in at most three presses."
+    buttons = parseButtons(String.split(text, " "), [])?
+    Result.Ok(sum(Map.keys(reachable(buttons, 3)?), 0))
+
+verify solve
+    solve("[9] [*9] [/2] [1->9] [oct] [bksp]\n") => Result.Ok(4268)
+    solve("[9] [x]") => Result.Err("not a number: 'x'")
+    solve("[9] [/0]") => Result.Err("division by zero")
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the buttons and prints the answer."
+    ! [Args.get, Console.print, Disk.readText]
+    total = solve(Disk.readText(inputPath(Args.get()))?)?
+    Result.Ok(Console.print("Part 1: {total}"))

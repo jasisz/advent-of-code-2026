@@ -24,6 +24,7 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 2 | [Fulminating Farmland](https://adventofcode.com/2026/day/2) | ⭐⭐ | [day02/main.av](day02/main.av) |
 | 3 | [Foggy Forest](https://adventofcode.com/2026/day/3) | ⭐⭐ | [day03/main.av](day03/main.av) |
 | 4 | [Perilous Pier](https://adventofcode.com/2026/day/4) | ⭐⭐ | [day04/main.av](day04/main.av) |
+| 5 | [Rhythmic Factory](https://adventofcode.com/2026/day/5) | ⭐ | [day05/main.av](day05/main.av) |
 
 ## Running
 
