@@ -1,8 +1,8 @@
 module Day05
     intent =
         "Advent of Code 2026, day 5: Rhythmic Factory."
-        "Sums every number a fancy microwave can show after a few button presses."
-    exposes [parseButton, press, reachable, solve, main]
+        "Sums every number a fancy microwave shows after three presses, then after any number of presses on a four-digit screen."
+    exposes [parseButton, press, reachable, everything, solve, main]
     effects [Args.get, Console.print, Disk.readText]
 
 decision SpreadOnlyFromNewNumbers
@@ -222,20 +222,33 @@ verify octal law readsBackAsBaseEight
     when high + digit > 0
     octal(high * 8 + digit) => octal(high) * 10 + digit
 
-fn pressAll(value: Int, buttons: List<Button>, found: Reach) -> Result<Reach, String>
+fn pressAll(value: Int, buttons: List<Button>, top: Option<Int>, found: Reach) -> Result<Reach, String>
     ? "Presses every button once on the value; numbers not seen before join the next round."
     match buttons
         [] -> Result.Ok(found)
-        [button, ..rest] -> pressAll(value, rest, discover(press(value, button)?, found))
+        [button, ..rest] -> pressAll(value, rest, top, discover(onScreen(value, press(value, button)?, top), found))
 
 verify pressAll
-    pressAll(9, [], Reach(seen = {}, fresh = {})) => Result.Ok(Reach(seen = {}, fresh = {}))
-    pressAll(9, [Button.DividedBy(0)], Reach(seen = {}, fresh = {})) => Result.Err("division by zero")
-    pressAll(9, [Button.Append(9), Button.Backspace], Reach(seen = {0 => Unit, 9 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit, 99 => Unit}, fresh = {99 => Unit}))
+    pressAll(9, [], Option.None, Reach(seen = {}, fresh = {})) => Result.Ok(Reach(seen = {}, fresh = {}))
+    pressAll(9, [Button.DividedBy(0)], Option.None, Reach(seen = {}, fresh = {})) => Result.Err("division by zero")
+    pressAll(9, [Button.Append(9), Button.Backspace], Option.None, Reach(seen = {0 => Unit, 9 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit, 99 => Unit}, fresh = {99 => Unit}))
 
 record Reach
     seen: Map<Int, Unit>
     fresh: Map<Int, Unit>
+
+fn onScreen(before: Int, after: Int, top: Option<Int>) -> Int
+    ? "What the screen shows after a press: a number past the top does not fit, so the press does nothing."
+    match top
+        Option.None -> after
+        Option.Some(highest) -> match after <= highest
+            true -> after
+            false -> before
+
+verify onScreen
+    onScreen(4096, 8192, Option.Some(9999)) => 8192
+    onScreen(8192, 16384, Option.Some(9999)) => 8192
+    onScreen(8192, 16384, Option.None) => 16384
 
 fn discover(value: Int, found: Reach) -> Reach
     ? "Records one reached number; it is fresh only the first time."
@@ -247,25 +260,25 @@ verify discover
     discover(4, Reach(seen = {4 => Unit}, fresh = {})) => Reach(seen = {4 => Unit}, fresh = {})
     discover(5, Reach(seen = {4 => Unit}, fresh = {})) => Reach(seen = {4 => Unit, 5 => Unit}, fresh = {5 => Unit})
 
-fn spread(values: List<Int>, buttons: List<Button>, found: Reach) -> Result<Reach, String>
+fn spread(values: List<Int>, buttons: List<Button>, top: Option<Int>, found: Reach) -> Result<Reach, String>
     ? "One round of presses on every value."
     match values
         [] -> Result.Ok(found)
-        [value, ..rest] -> spread(rest, buttons, pressAll(value, buttons, found)?)
+        [value, ..rest] -> spread(rest, buttons, top, pressAll(value, buttons, top, found)?)
 
 verify spread
-    spread([], [Button.Octal], Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit}, fresh = {}))
-    spread([7], [Button.DividedBy(0)], Reach(seen = {0 => Unit}, fresh = {})) => Result.Err("division by zero")
-    spread([0], [Button.Append(9), Button.Octal], Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit}, fresh = {9 => Unit}))
+    spread([], [Button.Octal], Option.None, Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit}, fresh = {}))
+    spread([7], [Button.DividedBy(0)], Option.None, Reach(seen = {0 => Unit}, fresh = {})) => Result.Err("division by zero")
+    spread([0], [Button.Append(9), Button.Octal], Option.None, Reach(seen = {0 => Unit}, fresh = {})) => Result.Ok(Reach(seen = {0 => Unit, 9 => Unit}, fresh = {9 => Unit}))
 
-fn reachable(buttons: List<Button>, presses: Int) -> Result<Map<Int, Unit>, String>
-    ? "Every number the screen can show after at most this many presses, starting from 0."
-    rounds(Map.keys(start()), buttons, start(), presses)
+fn reachable(buttons: List<Button>, top: Option<Int>, presses: Int) -> Result<Map<Int, Unit>, String>
+    ? "Every number the screen can show after at most this many presses, starting from 0; a screen with a top shows nothing above it."
+    rounds(Map.keys(start()), buttons, top, start(), presses)
 
 verify reachable
-    reachable([Button.Append(9)], 0) => Result.Ok({0 => Unit})
-    reachable([Button.Append(9)], 2) => Result.Ok({0 => Unit, 9 => Unit, 99 => Unit})
-    reachable([Button.Append(9), Button.DividedBy(0)], 2) => Result.Err("division by zero")
+    reachable([Button.Append(9)], Option.None, 0) => Result.Ok({0 => Unit})
+    reachable([Button.Append(9)], Option.None, 2) => Result.Ok({0 => Unit, 9 => Unit, 99 => Unit})
+    reachable([Button.Append(9), Button.DividedBy(0)], Option.None, 2) => Result.Err("division by zero")
 
 fn start() -> Map<Int, Unit>
     ? "The screen starts at 0."
@@ -274,43 +287,45 @@ fn start() -> Map<Int, Unit>
 verify start
     start() => {0 => Unit}
 
-fn rounds(frontier: List<Int>, buttons: List<Button>, seen: Map<Int, Unit>, left: Int) -> Result<Map<Int, Unit>, String>
-    ? "Presses buttons on the newest numbers for each round left."
-    match left <= 0
-        true -> Result.Ok(seen)
-        false -> nextRound(spread(frontier, buttons, Reach(seen = seen, fresh = {}))?, buttons, left - 1)
+fn rounds(frontier: List<Int>, buttons: List<Button>, top: Option<Int>, seen: Map<Int, Unit>, left: Int) -> Result<Map<Int, Unit>, String>
+    ? "Presses buttons on the newest numbers for each round left, or until a round finds nothing new."
+    match frontier
+        [] -> Result.Ok(seen)
+        _ -> match left <= 0
+            true -> Result.Ok(seen)
+            false -> nextRound(spread(frontier, buttons, top, Reach(seen = seen, fresh = {}))?, buttons, top, left - 1)
 
 verify rounds
-    rounds([], [Button.Octal], {0 => Unit}, 3) => Result.Ok({0 => Unit})
-    rounds([0], [Button.DividedBy(0)], {0 => Unit}, 1) => Result.Err("division by zero")
-    rounds([0], [Button.Append(1)], {0 => Unit}, 1) => Result.Ok({0 => Unit, 1 => Unit})
+    rounds([], [Button.Octal], Option.None, {0 => Unit}, 3) => Result.Ok({0 => Unit})
+    rounds([0], [Button.DividedBy(0)], Option.None, {0 => Unit}, 1) => Result.Err("division by zero")
+    rounds([0], [Button.Append(1)], Option.None, {0 => Unit}, 1) => Result.Ok({0 => Unit, 1 => Unit})
 
-fn nextRound(found: Reach, buttons: List<Button>, left: Int) -> Result<Map<Int, Unit>, String>
+fn nextRound(found: Reach, buttons: List<Button>, top: Option<Int>, left: Int) -> Result<Map<Int, Unit>, String>
     ? "Goes on from the numbers the last round found."
-    rounds(Map.keys(found.fresh), buttons, found.seen, left)
+    rounds(Map.keys(found.fresh), buttons, top, found.seen, left)
 
 verify nextRound
-    nextRound(Reach(seen = {0 => Unit}, fresh = {}), [], 2) => Result.Ok({0 => Unit})
-    nextRound(Reach(seen = {0 => Unit, 4 => Unit}, fresh = {4 => Unit}), [Button.DividedBy(0)], 1) => Result.Err("division by zero")
+    nextRound(Reach(seen = {0 => Unit}, fresh = {}), [], Option.None, 2) => Result.Ok({0 => Unit})
+    nextRound(Reach(seen = {0 => Unit, 4 => Unit}, fresh = {4 => Unit}), [Button.DividedBy(0)], Option.None, 1) => Result.Err("division by zero")
 
 verify reachable law morePressesNeverLoseANumber
     given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace], [Button.Append(1), Button.Backspace], [Button.Octal, Button.Append(8)]]
     given presses: Int = 0..3
     given value: Int = [0, 1, 2, 8, 9, 10, 11, 81, 88, 99]
-    when Map.has(reachable(buttons, presses)?, value)
-    Map.has(reachable(buttons, presses + 1)?, value) => true
+    when Map.has(reachable(buttons, Option.None, presses)?, value)
+    Map.has(reachable(buttons, Option.None, presses + 1)?, value) => true
 
 verify reachable law zeroIsAlwaysThere
     given buttons: List<Button> = [[], [Button.Append(9), Button.Times(9)], [Button.Octal, Button.Backspace]]
     given presses: Int = 0..3
-    Map.has(reachable(buttons, presses)?, 0) => true
+    Map.has(reachable(buttons, Option.None, presses)?, 0) => true
 
 verify reachable law everyNewNumberIsOnePressFromAnOldOne
     given presses: Int = 0..3
     given value: Int = [1, 2, 4, 5, 8, 9, 11, 13, 36, 40, 49, 81, 89, 99, 119, 121, 143, 729, 819, 891, 999, 1000]
     given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace]]
-    when Map.has(reachable(buttons, presses + 1)?, value)
-    Bool.or(Map.has(reachable(buttons, presses)?, value), onePressAway(Map.keys(reachable(buttons, presses)?), buttons, value)) => true
+    when Map.has(reachable(buttons, Option.None, presses + 1)?, value)
+    Bool.or(Map.has(reachable(buttons, Option.None, presses)?, value), onePressAway(Map.keys(reachable(buttons, Option.None, presses)?), buttons, value)) => true
 
 fn onePressAway(values: List<Int>, buttons: List<Button>, target: Int) -> Bool
     ? "Spec for one round: whether some button on some of the values shows the target."
@@ -348,13 +363,90 @@ verify sum
     sum([], 0) => 0
     sum([1, 2, 3], 4) => 10
 
-fn solve(text: String) -> Result<Int, String>
-    ? "The sum of every distinct number reachable in at most three presses."
+record Answer
+    threePresses: Int
+    anyPresses: Int
+
+fn everything(buttons: List<Button>, highest: Int) -> Result<Map<Int, Unit>, String>
+    ? "Every number a screen showing at most highest can reach after any number of presses. A round that goes on finds a new number, so there are never more rounds than numbers that fit."
+    reachable(buttons, Option.Some(highest), highest + 1)
+
+verify everything
+    everything([], 9999) => Result.Ok({0 => Unit})
+    everything([Button.Append(5), Button.Backspace], 9999) => Result.Ok({0 => Unit, 5 => Unit, 55 => Unit, 555 => Unit, 5555 => Unit})
+    everything([Button.Append(5), Button.Backspace], 99) => Result.Ok({0 => Unit, 5 => Unit, 55 => Unit})
+    everything([Button.DividedBy(0)], 9999) => Result.Err("division by zero")
+
+verify everything law aFullScreenStillFits
+    given highest: Int = [9, 99, 999, 9999]
+    Map.has(everything([Button.Append(9)], highest)?, highest) => true
+
+verify everything law staysOnTheScreen
+    given highest: Int = [9, 99, 999]
+    given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace], [Button.Append(7), Button.Times(3)], [Button.Times(5)]]
+    allAtMost(Map.keys(everything(buttons, highest)?), highest) => true
+
+verify everything law noButtonLeadsOut
+    given highest: Int = [9, 99, 300]
+    given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace], [Button.Append(7), Button.Times(3)], [Button.Append(12), Button.Replace(2, 0), Button.DividedBy(3)]]
+    closedUnder(Map.keys(everything(buttons, highest)?), buttons, highest, everything(buttons, highest)?) => Result.Ok(true)
+
+verify everything law containsEveryBoundedRound
+    given highest: Int = [9, 99, 999]
+    given buttons: List<Button> = [[Button.Append(9), Button.Times(9), Button.DividedBy(2), Button.Replace(1, 9), Button.Octal, Button.Backspace], [Button.Append(7), Button.Times(3)]]
+    given presses: Int = 0..3
+    given value: Int = [0, 1, 4, 7, 9, 11, 21, 36, 77, 81, 99, 143, 729, 777, 999]
+    when Map.has(reachable(buttons, Option.Some(highest), presses)?, value)
+    Map.has(everything(buttons, highest)?, value) => true
+
+fn allAtMost(values: List<Int>, highest: Int) -> Bool
+    ? "Spec helper: whether no value is above highest."
+    match values
+        [] -> true
+        [value, ..rest] -> match value <= highest
+            true -> allAtMost(rest, highest)
+            false -> false
+
+verify allAtMost
+    allAtMost([], 0) => true
+    allAtMost([1, 9999], 9999) => true
+    allAtMost([10000], 9999) => false
+
+fn closedUnder(values: List<Int>, buttons: List<Button>, highest: Int, reached: Map<Int, Unit>) -> Result<Bool, String>
+    ? "Spec for a finished search: every button pressed on every value shows a number already reached."
+    match values
+        [] -> Result.Ok(true)
+        [value, ..rest] -> match staysInside(value, buttons, highest, reached)?
+            true -> closedUnder(rest, buttons, highest, reached)
+            false -> Result.Ok(false)
+
+verify closedUnder
+    closedUnder([], [Button.Octal], 99, {}) => Result.Ok(true)
+    closedUnder([0, 5], [Button.Backspace], 99, {0 => Unit, 5 => Unit}) => Result.Ok(true)
+    closedUnder([5], [Button.Append(5)], 99, {5 => Unit}) => Result.Ok(false)
+    closedUnder([5], [Button.DividedBy(0)], 99, {5 => Unit}) => Result.Err("division by zero")
+
+fn staysInside(value: Int, buttons: List<Button>, highest: Int, reached: Map<Int, Unit>) -> Result<Bool, String>
+    ? "Whether every button pressed on the value shows a number already reached, on a screen showing at most highest."
+    match buttons
+        [] -> Result.Ok(true)
+        [button, ..rest] -> match Map.has(reached, onScreen(value, press(value, button)?, Option.Some(highest)))
+            true -> staysInside(value, rest, highest, reached)
+            false -> Result.Ok(false)
+
+verify staysInside
+    staysInside(5, [], 99, {}) => Result.Ok(true)
+    staysInside(55, [Button.Append(5)], 99, {55 => Unit}) => Result.Ok(true)
+    staysInside(5, [Button.Append(5)], 99, {5 => Unit}) => Result.Ok(false)
+    staysInside(5, [Button.DividedBy(0)], 99, {}) => Result.Err("division by zero")
+
+fn solve(text: String) -> Result<Answer, String>
+    ? "Sums every distinct number reachable in at most three presses, then in any number of presses on a four-digit screen. The puzzle's own example is example.txt: 4268 and 35332647."
     buttons = parseButtons(String.split(text, " "), [])?
-    Result.Ok(sum(Map.keys(reachable(buttons, 3)?), 0))
+    Result.Ok(Answer(threePresses = sum(Map.keys(reachable(buttons, Option.None, 3)?), 0), anyPresses = sum(Map.keys(everything(buttons, 9999)?), 0)))
 
 verify solve
-    solve("[9] [*9] [/2] [1->9] [oct] [bksp]\n") => Result.Ok(4268)
+    solve("[5] [bksp]\n") => Result.Ok(Answer(threePresses = 615, anyPresses = 6170))
     solve("[9] [x]") => Result.Err("not a number: 'x'")
     solve("[9] [/0]") => Result.Err("division by zero")
 
@@ -369,7 +461,8 @@ verify inputPath
     inputPath(["example.txt"]) => "example.txt"
 
 fn main() -> Result<Unit, String>
-    ? "Reads the buttons and prints the answer."
+    ? "Reads the buttons and prints both answers."
     ! [Args.get, Console.print, Disk.readText]
-    total = solve(Disk.readText(inputPath(Args.get()))?)?
-    Result.Ok(Console.print("Part 1: {total}"))
+    answer = solve(Disk.readText(inputPath(Args.get()))?)?
+    Console.print("Part 1: {answer.threePresses}")
+    Result.Ok(Console.print("Part 2: {answer.anyPresses}"))
