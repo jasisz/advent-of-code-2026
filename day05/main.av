@@ -126,15 +126,18 @@ verify press
 verify press law backspaceUndoesADigit
     given value: Int = [0, 1, 9, 26, 118, 4096]
     given digit: Int = 0..9
+    when Bool.and(value >= 0, Bool.and(digit >= 0, digit <= 9))
     press(press(value, Button.Append(digit))?, Button.Backspace) => Result.Ok(value)
 
 verify press law timesThenDividedByIsANoOp
     given value: Int = [0, 1, 9, 26, 118, 4096]
     given by: Int = 1..9
+    when by >= 1
     press(press(value, Button.Times(by))?, Button.DividedBy(by)) => Result.Ok(value)
 
 verify press law octalNeverShrinks
     given value: Int = [0, 1, 7, 8, 63, 64, 123, 4096, 99999]
+    when value >= 0
     press(value, Button.Octal)? >= value => true
 
 fn appended(value: Int, digits: Int) -> Int
