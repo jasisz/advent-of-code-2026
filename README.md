@@ -25,7 +25,7 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 3 | [Foggy Forest](https://adventofcode.com/2026/day/3) | ⭐⭐ | [day03/main.av](day03/main.av) |
 | 4 | [Perilous Pier](https://adventofcode.com/2026/day/4) | ⭐⭐ | [day04/main.av](day04/main.av) |
 | 5 | [Rhythmic Factory](https://adventofcode.com/2026/day/5) | ⭐⭐ | [day05/main.av](day05/main.av) |
-| 6 | [Obscured Airfield](https://adventofcode.com/2026/day/6) | ⭐ | [day06/main.av](day06/main.av) |
+| 6 | [Obscured Airfield](https://adventofcode.com/2026/day/6) | ⭐⭐ | [day06/main.av](day06/main.av) |
 
 ## Running
 

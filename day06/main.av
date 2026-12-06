@@ -1,8 +1,9 @@
 module Day06
     intent =
         "Advent of Code 2026, day 6: Obscured Airfield."
-        "Untangles a square grid of lights from its wiring manual and finds the light exactly in the middle."
-    exposes [parseLine, wiring, peeled, middle, solve, main]
+        "Untangles a square grid of lights from its wiring manual, finds the light exactly in the middle, then sets the grid in place to find where a light goes."
+    depends [Wiring, Placing]
+    exposes [peeled, middle, middleLight, layout, place, whereIs, main]
     effects [Args.get, Console.print, Disk.readText]
 
 decision PeelLikeAnOnion
@@ -15,88 +16,15 @@ decision PeelLikeAnOnion
     rejected = ["LayOutTheGridFromACorner"]
     impacts = [peeled, middle]
 
-fn parseLine(line: String) -> Result<List<Int>, String>
-    ? "One line of the manual: the light first, then every light it is wired to."
-    match String.split(line, "-")
-        [first, others] -> lights(List.prepend(first, String.split(others, ",")), [])
-        _ -> Result.Err("not a wiring line: '{line}'")
-
-verify parseLine
-    parseLine("5-7,6,2") => Result.Ok([5, 7, 6, 2])
-    parseLine("7-8") => Result.Ok([7, 8])
-    parseLine("") => Result.Err("not a wiring line: ''")
-    parseLine("7") => Result.Err("not a wiring line: '7'")
-    parseLine("7-") => Result.Err("not a light: ''")
-    parseLine("7-x,8") => Result.Err("not a light: 'x'")
-
-fn lights(texts: List<String>, done: List<Int>) -> Result<List<Int>, String>
-    ? "Every light ID in the list, in order."
-    match texts
-        [] -> Result.Ok(List.reverse(done))
-        [text, ..rest] -> lights(rest, List.prepend(light(text)?, done))
-
-verify lights
-    lights([], []) => Result.Ok([])
-    lights(["1", " 2 "], []) => Result.Ok([1, 2])
-    lights(["1", "?"], []) => Result.Err("not a light: '?'")
-
-fn light(text: String) -> Result<Int, String>
-    ? "One light ID."
-    match Int.fromString(String.trim(text))
-        Result.Ok(id) -> Result.Ok(id)
-        Result.Err(_) -> Result.Err("not a light: '{text}'")
-
-verify light
-    light("42") => Result.Ok(42)
-    light("") => Result.Err("not a light: ''")
-
-fn wiring(lines: List<String>, wires: Map<Int, Map<Int, Unit>>) -> Result<Map<Int, Map<Int, Unit>>, String>
-    ? "Every light with the set of lights it is wired to, in both directions."
-    match lines
-        [] -> Result.Ok(wires)
-        [line, ..rest] -> match String.trim(line)
-            "" -> wiring(rest, wires)
-            text -> wiring(rest, wireAll(parseLine(text)?, wires))
-
-verify wiring
-    wiring([], {}) => Result.Ok({})
-    wiring(["1-2", "", "2-3"], {}) => Result.Ok({1 => {2 => Unit}, 2 => {1 => Unit, 3 => Unit}, 3 => {2 => Unit}})
-    wiring(["1-2", "oops"], {}) => Result.Err("not a wiring line: 'oops'")
-
-fn wireAll(ids: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
-    ? "Wires the first light to each of the others."
-    match ids
-        [] -> wires
-        [from, ..others] -> wireFrom(from, others, wires)
-
-verify wireAll
-    wireAll([], {}) => {}
-    wireAll([1, 2, 3], {}) => {1 => {2 => Unit, 3 => Unit}, 2 => {1 => Unit}, 3 => {1 => Unit}}
-
-fn wireFrom(from: Int, others: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
-    ? "Wires one light to each light in the list."
-    match others
-        [] -> wires
-        [to, ..rest] -> wireFrom(from, rest, wire(wire(wires, from, to), to, from))
-
-verify wireFrom
-    wireFrom(1, [], {}) => {}
-    wireFrom(1, [2], {}) => {1 => {2 => Unit}, 2 => {1 => Unit}}
-
-fn wire(wires: Map<Int, Map<Int, Unit>>, from: Int, to: Int) -> Map<Int, Map<Int, Unit>>
-    ? "Records that one light has a wire to another."
-    Map.set(wires, from, Map.set(Option.withDefault(Map.get(wires, from), {}), to, Unit))
-
-verify wire
-    wire({}, 1, 2) => {1 => {2 => Unit}}
-    wire({1 => {2 => Unit}}, 1, 2) => {1 => {2 => Unit}}
-    wire({1 => {2 => Unit}}, 1, 3) => {1 => {2 => Unit, 3 => Unit}}
-
-verify wire law isIdempotent
-    given from: Int = [1, 2, 3]
-    given to: Int = [1, 2, 3]
-    given wires: Map<Int, Map<Int, Unit>> = [{}, {1 => {2 => Unit}}, {2 => {1 => Unit, 3 => Unit}}]
-    wire(wire(wires, from, to), from, to) => wire(wires, from, to)
+decision MeasureFromTwoCorners
+    date = "2026-12-06"
+    reason =
+        "A light in row r and column c is r + c wires from one corner and r + (side - c) wires from the corner at the other end of that edge."
+        "So two walks through the wires, one from each of two neighbouring corners, give every light its row and column, in one of eight orientations."
+        "The anchor lights then fix the scale and pick the one orientation out of the eight that puts them all in place."
+    chosen = "TwoCornerDistances"
+    rejected = ["GrowTheGridOutFromACorner"]
+    impacts = [layout, place]
 
 fn peeled(wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
     ? "The lights left once every light with fewer than four wires to the rest is taken away."
@@ -154,103 +82,303 @@ verify peelAgain
     peelAgain({1 => {2 => Unit}, 2 => {1 => Unit}}, {2 => {1 => Unit}}) => Result.Ok(2)
     peelAgain({1 => {2 => Unit}}, {1 => {2 => Unit}}) => Result.Err("not a square grid")
 
-fn solve(text: String) -> Result<Int, String>
+fn middleLight(text: String) -> Result<Int, String>
     ? "The ID of the light exactly in the middle of the grid."
-    middle(wiring(String.split(text, "\n"), {})?)
+    middle(Wiring.wiring(String.split(text, "\n"), {})?)
 
-verify solve
-    solve("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n") => Result.Ok(6)
-    solve("") => Result.Err("no light in the middle")
-    solve("1-2\n2-x") => Result.Err("not a light: 'x'")
+verify middleLight
+    middleLight("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n") => Result.Ok(6)
+    middleLight("") => Result.Err("no light in the middle")
+    middleLight("1-2\n2-x") => Result.Err("not a light: 'x'")
 
-verify solve law findsTheMiddleOfEveryOddSquare
+verify middleLight law findsTheMiddleOfEveryOddSquare
     given size: Int = [3, 5, 7, 9]
-    solve(manual(size, 0, 0, [])) => Result.Ok(label(size, Int.div(size, 2), Int.div(size, 2)))
+    middleLight(Wiring.manual(size, 0, 0, [])) => Result.Ok(Wiring.label(size, Int.div(size, 2), Int.div(size, 2)))
 
-verify solve law evenSquaresHaveNoMiddle
+verify middleLight law evenSquaresHaveNoMiddle
     given size: Int = [2, 4, 6, 8]
-    solve(manual(size, 0, 0, [])) => Result.Err("no light in the middle")
+    middleLight(Wiring.manual(size, 0, 0, [])) => Result.Err("no light in the middle")
 
-verify solve law wiresCanBeWrittenFromEitherEnd
+verify middleLight law wiresCanBeWrittenFromEitherEnd
     given size: Int = [2, 3, 4, 5, 7]
-    solve(backwards(size, 0, 0, [])) => solve(manual(size, 0, 0, []))
+    middleLight(Wiring.backwards(size, 0, 0, [])) => middleLight(Wiring.manual(size, 0, 0, []))
 
-verify solve law repeatingTheManualChangesNothing
+verify middleLight law repeatingTheManualChangesNothing
     given size: Int = [2, 3, 5]
-    solve("{manual(size, 0, 0, [])}\n{backwards(size, 0, 0, [])}") => solve(manual(size, 0, 0, []))
+    middleLight("{Wiring.manual(size, 0, 0, [])}\n{Wiring.backwards(size, 0, 0, [])}") => middleLight(Wiring.manual(size, 0, 0, []))
 
-verify solve law lineOrderDoesNotMatter
+verify middleLight law lineOrderDoesNotMatter
     given size: Int = [3, 4, 5, 7]
-    solve(String.join(List.reverse(String.split(manual(size, 0, 0, []), "\n")), "\n")) => solve(manual(size, 0, 0, []))
+    middleLight(String.join(List.reverse(String.split(Wiring.manual(size, 0, 0, []), "\n")), "\n")) => middleLight(Wiring.manual(size, 0, 0, []))
 
 verify peeled law takesOffExactlyTheRim
     given size: Int = 2..9
-    Map.len(peeled(wiring(String.split(manual(size, 0, 0, []), "\n"), {})?)) => (size - 2) * (size - 2)
+    Map.len(peeled(Wiring.wiring(String.split(Wiring.manual(size, 0, 0, []), "\n"), {})?)) => (size - 2) * (size - 2)
 
-fn label(size: Int, row: Int, col: Int) -> Int
-    ? "Spec helper: a scrambled but distinct ID for each light of a grid up to 10 by 10."
-    Int.mod((row * size + col) * 37, 101) + 1
+record Ring
+    seen: Map<Int, Int>
+    fresh: List<Int>
 
-verify label
-    label(3, 0, 0) => 1
-    label(3, 1, 1) => 48
-    label(10, 9, 9) => 28
+record Corner
+    id: Int
+    steps: Int
 
-fn manual(size: Int, row: Int, col: Int, done: List<String>) -> String
-    ? "Spec helper: the manual of a size by size grid, each light wired to its right and lower neighbours."
-    match row >= size
-        true -> String.join(List.reverse(done), "\n")
-        false -> match col >= size
-            true -> manual(size, row + 1, 0, done)
-            false -> manualLine(size, row, col, row + 1, col + 1, done)
+fn corners(candidates: List<Tuple<Int, Map<Int, Unit>>>, found: List<Int>) -> List<Int>
+    ? "Every light with exactly two wires, in ID order."
+    match candidates
+        [] -> List.reverse(found)
+        [(id, others), ..rest] -> match Map.len(others) == 2
+            true -> corners(rest, List.prepend(id, found))
+            false -> corners(rest, found)
 
-verify manualLine
-    manualLine(2, 0, 0, 1, 1, []) => "1-38,75\n38-11\n75-11"
+verify corners
+    corners([], []) => []
+    corners([(1, {2 => Unit, 3 => Unit}), (2, {1 => Unit}), (3, {1 => Unit, 4 => Unit, 5 => Unit})], []) => [1]
 
-fn manualLine(size: Int, row: Int, col: Int, below: Int, right: Int, done: List<String>) -> String
-    ? "Spec helper: writes one light's line and moves on to the next light."
-    manual(size, row, right, withLine(done, label(size, row, col), neighbours(size, [right < size, below < size], [label(size, row, right), label(size, below, col)], [])))
+fn distances(wires: Map<Int, Map<Int, Unit>>, frontier: List<Int>, seen: Map<Int, Int>, step: Int) -> Map<Int, Int>
+    ? "How many wires away from the first frontier each light is, ring by ring."
+    next = step + 1
+    match frontier
+        [] -> seen
+        _ -> nextRing(wires, ring(frontier, wires, Ring(seen = seen, fresh = []), next), next)
 
-verify manual
-    manual(0, 0, 0, []) => ""
-    manual(2, 0, 0, []) => "1-38,75\n38-11\n75-11"
+verify distances
+    distances({}, [], {}, 0) => {}
+    distances({1 => {2 => Unit}, 2 => {1 => Unit, 3 => Unit}, 3 => {2 => Unit}}, [1], {1 => 0}, 0) => {1 => 0, 2 => 1, 3 => 2}
 
-fn backwards(size: Int, row: Int, col: Int, done: List<String>) -> String
-    ? "Spec helper: the same grid, each light wired to its left and upper neighbours instead."
-    match row >= size
-        true -> String.join(done, "\n")
-        false -> match col >= size
-            true -> backwards(size, row + 1, 0, done)
-            false -> backwards(size, row, col + 1, withLine(done, label(size, row, col), neighbours(size, [col > 0, row > 0], [label(size, row, col - 1), label(size, row - 1, col)], [])))
+fn nextRing(wires: Map<Int, Map<Int, Unit>>, found: Ring, step: Int) -> Map<Int, Int>
+    ? "Goes on from the lights the last ring found."
+    distances(wires, found.fresh, found.seen, step)
 
-verify backwards
-    backwards(0, 0, 0, []) => ""
-    backwards(2, 0, 0, []) => "11-75,38\n75-1\n38-1"
+verify nextRing
+    nextRing({}, Ring(seen = {1 => 0}, fresh = []), 1) => {1 => 0}
 
-fn neighbours(size: Int, present: List<Bool>, ids: List<Int>, done: List<String>) -> List<String>
-    ? "Spec helper: the IDs whose neighbour exists."
-    match present
-        [] -> List.reverse(done)
-        [here, ..rest] -> match ids
-            [] -> List.reverse(done)
-            [id, ..others] -> match here
-                true -> neighbours(size, rest, others, List.prepend("{id}", done))
-                false -> neighbours(size, rest, others, done)
+fn ring(frontier: List<Int>, wires: Map<Int, Map<Int, Unit>>, found: Ring, step: Int) -> Ring
+    ? "Every light one wire away from the frontier that has no distance yet."
+    match frontier
+        [] -> found
+        [id, ..rest] -> ring(rest, wires, reach(Map.keys(Option.withDefault(Map.get(wires, id), {})), found, step), step)
 
-verify neighbours
-    neighbours(2, [], [], []) => []
-    neighbours(2, [true], [], []) => []
-    neighbours(2, [true, false, true], [1, 2, 3], []) => ["1", "3"]
+verify ring
+    ring([], {}, Ring(seen = {}, fresh = []), 1) => Ring(seen = {}, fresh = [])
+    ring([1], {1 => {2 => Unit, 3 => Unit}}, Ring(seen = {1 => 0, 3 => 1}, fresh = []), 1) => Ring(seen = {1 => 0, 2 => 1, 3 => 1}, fresh = [2])
 
-fn withLine(done: List<String>, id: Int, others: List<String>) -> List<String>
-    ? "Spec helper: adds a manual line for a light that has wires to write."
-    match others
-        [] -> done
-        _ -> List.prepend("{id}-{String.join(others, ",")}", done)
+fn reach(ids: List<Int>, found: Ring, step: Int) -> Ring
+    ? "Gives each light not seen yet the distance of this ring."
+    match ids
+        [] -> found
+        [id, ..rest] -> match Map.has(found.seen, id)
+            true -> reach(rest, found, step)
+            false -> reach(rest, Ring(seen = Map.set(found.seen, id, step), fresh = List.prepend(id, found.fresh)), step)
 
-verify withLine
-    withLine([], 1, []) => []
-    withLine([], 1, ["2", "3"]) => ["1-2,3"]
+verify reach
+    reach([], Ring(seen = {}, fresh = []), 1) => Ring(seen = {}, fresh = [])
+    reach([2, 3], Ring(seen = {2 => 0}, fresh = []), 1) => Ring(seen = {2 => 0, 3 => 1}, fresh = [3])
+
+fn closest(ids: List<Int>, fromFirst: Map<Int, Int>, best: Option<Corner>) -> Option<Corner>
+    ? "The corner fewest wires away from the first one, along one side of the square."
+    match ids
+        [] -> best
+        [id, ..rest] -> closest(rest, fromFirst, nearer(best, id, Map.get(fromFirst, id)))
+
+verify closest
+    closest([], {}, Option.None) => Option.None
+    closest([4, 9], {4 => 6, 9 => 3}, Option.None) => Option.Some(Corner(id = 9, steps = 3))
+
+fn nearer(best: Option<Corner>, id: Int, steps: Option<Int>) -> Option<Corner>
+    ? "The nearer of the best corner so far and this one, if it can be reached."
+    match steps
+        Option.None -> best
+        Option.Some(count) -> match best
+            Option.None -> Option.Some(Corner(id = id, steps = count))
+            Option.Some(corner) -> match count < corner.steps
+                true -> Option.Some(Corner(id = id, steps = count))
+                false -> best
+
+verify nearer
+    nearer(Option.None, 4, Option.None) => Option.None
+    nearer(Option.None, 4, Option.Some(6)) => Option.Some(Corner(id = 4, steps = 6))
+    nearer(Option.Some(Corner(id = 4, steps = 6)), 9, Option.Some(3)) => Option.Some(Corner(id = 9, steps = 3))
+    nearer(Option.Some(Corner(id = 4, steps = 6)), 9, Option.Some(6)) => Option.Some(Corner(id = 4, steps = 6))
+
+fn layout(wires: Map<Int, Map<Int, Unit>>) -> Result<Map<Int, Spot>, String>
+    ? "Where each light sits, counted in rows and columns from one corner, in some orientation."
+    match corners(Map.entries(wires), [])
+        [] -> Result.Err("no corner to start from")
+        [first, ..others] -> layFrom(wires, distances(wires, [first], {first => 0}, 0), others)
+
+verify layout
+    layout({}) => Result.Err("no corner to start from")
+    layout({1 => {2 => Unit}, 2 => {1 => Unit, 3 => Unit}, 3 => {2 => Unit}}) => Result.Err("only one corner")
+    layout({1 => {2 => Unit, 3 => Unit}, 2 => {1 => Unit, 4 => Unit}, 3 => {1 => Unit, 4 => Unit}, 4 => {2 => Unit, 3 => Unit}}) => Result.Ok({1 => Spot(x = 0, y = 0), 2 => Spot(x = 0, y = 1), 3 => Spot(x = 1, y = 0), 4 => Spot(x = 1, y = 1)})
+
+fn layFrom(wires: Map<Int, Map<Int, Unit>>, fromFirst: Map<Int, Int>, others: List<Int>) -> Result<Map<Int, Spot>, String>
+    ? "Lays every light out from the first corner and the nearest other one."
+    match closest(others, fromFirst, Option.None)
+        Option.None -> Result.Err("only one corner")
+        Option.Some(corner) -> spots(Map.keys(wires), fromFirst, distances(wires, [corner.id], {corner.id => 0}, 0), corner.steps, {})
+
+verify layFrom
+    layFrom({}, {}, []) => Result.Err("only one corner")
+
+fn spots(ids: List<Int>, fromFirst: Map<Int, Int>, fromSecond: Map<Int, Int>, side: Int, done: Map<Int, Spot>) -> Result<Map<Int, Spot>, String>
+    ? "Each light's row and column from its distances to two neighbouring corners."
+    match ids
+        [] -> Result.Ok(done)
+        [id, ..rest] -> match Map.get(fromFirst, id)
+            Option.None -> Result.Err("light {id} is cut off from the grid")
+            Option.Some(steps) -> spots(rest, fromFirst, fromSecond, side, Map.set(done, id, spotFrom(steps, Option.withDefault(Map.get(fromSecond, id), 0), side)))
+
+verify spots
+    spots([], {}, {}, 1, {}) => Result.Ok({})
+    spots([7], {}, {}, 1, {}) => Result.Err("light 7 is cut off from the grid")
+
+fn spotFrom(fromFirst: Int, fromSecond: Int, side: Int) -> Spot
+    ? "Row and column of a light that is fromFirst wires from corner (0, 0) and fromSecond wires from corner (0, side)."
+    Spot(x = Int.div(fromFirst + fromSecond - side, 2), y = Int.div(fromFirst - fromSecond + side, 2))
+
+verify spotFrom
+    spotFrom(0, 2, 2) => Spot(x = 0, y = 0)
+    spotFrom(2, 0, 2) => Spot(x = 0, y = 2)
+    spotFrom(3, 3, 2) => Spot(x = 2, y = 1)
+
+fn place(spotsOf: Map<Int, Spot>, anchors: List<Anchor>) -> Result<Placement, String>
+    ? "The scale and the one orientation that put every anchor light where it belongs."
+    match anchors
+        [first, second, .._] -> placeBy(spotsOf, anchors, first, spotOf(spotsOf, first.id)?, Placing.gap(first.at, second.at), Placing.gap(spotOf(spotsOf, first.id)?, spotOf(spotsOf, second.id)?))
+        _ -> Result.Err("two anchors are needed")
+
+verify place
+    place({}, []) => Result.Err("two anchors are needed")
+    place({1 => Spot(x = 0, y = 0), 2 => Spot(x = 0, y = 1), 3 => Spot(x = 1, y = 0)}, [Anchor(id = 1, at = Spot(x = 5, y = 5)), Anchor(id = 2, at = Spot(x = 5, y = 7)), Anchor(id = 3, at = Spot(x = 7, y = 5))]) => Result.Ok(Placement(from = Spot(x = 0, y = 0), to = Spot(x = 5, y = 5), scale = 2, turn = Turn(swap = false, flipX = false, flipY = false)))
+    place({}, [Anchor(id = 1, at = Spot(x = 0, y = 0)), Anchor(id = 2, at = Spot(x = 0, y = 1))]) => Result.Err("no light 1")
+
+fn placeBy(spotsOf: Map<Int, Spot>, anchors: List<Anchor>, first: Anchor, from: Spot, apart: Int, steps: Int) -> Result<Placement, String>
+    ? "Tries all eight orientations at the scale the first two anchors give."
+    scale = Int.div(apart, steps)?
+    match fitting(Placing.allTurns(), spotsOf, anchors, Placement(from = from, to = first.at, scale = scale, turn = Turn(swap = false, flipX = false, flipY = false)), [])?
+        [only] -> Result.Ok(Placement(from = from, to = first.at, scale = scale, turn = only))
+        [] -> Result.Err("no orientation puts the anchors in place")
+        _ -> Result.Err("the anchors leave the orientation open")
+
+verify placeBy
+    placeBy({1 => Spot(x = 0, y = 0), 2 => Spot(x = 0, y = 1), 3 => Spot(x = 1, y = 0)}, [Anchor(id = 1, at = Spot(x = 5, y = 5)), Anchor(id = 2, at = Spot(x = 5, y = 7)), Anchor(id = 3, at = Spot(x = 7, y = 5))], Anchor(id = 1, at = Spot(x = 5, y = 5)), Spot(x = 0, y = 0), 4, 2) => Result.Ok(Placement(from = Spot(x = 0, y = 0), to = Spot(x = 5, y = 5), scale = 2, turn = Turn(swap = false, flipX = false, flipY = false)))
+    placeBy({1 => Spot(x = 0, y = 0)}, [], Anchor(id = 1, at = Spot(x = 0, y = 0)), Spot(x = 0, y = 0), 0, 0) => Result.Err("division by zero")
+
+fn fitting(turns: List<Turn>, spotsOf: Map<Int, Spot>, anchors: List<Anchor>, base: Placement, found: List<Turn>) -> Result<List<Turn>, String>
+    ? "The orientations under which every anchor lands where it belongs."
+    match turns
+        [] -> Result.Ok(found)
+        [turn, ..rest] -> match allFit(anchors, spotsOf, Placement.update(base, turn = turn))?
+            true -> fitting(rest, spotsOf, anchors, base, List.prepend(turn, found))
+            false -> fitting(rest, spotsOf, anchors, base, found)
+
+verify fitting
+    fitting([], {}, [], Placement(from = Spot(x = 0, y = 0), to = Spot(x = 0, y = 0), scale = 1, turn = Turn(swap = false, flipX = false, flipY = false)), []) => Result.Ok([])
+    fitting([Turn(swap = false, flipX = false, flipY = false)], {}, [Anchor(id = 5, at = Spot(x = 0, y = 0))], Placement(from = Spot(x = 0, y = 0), to = Spot(x = 0, y = 0), scale = 1, turn = Turn(swap = false, flipX = false, flipY = false)), []) => Result.Err("no light 5")
+
+fn allFit(anchors: List<Anchor>, spotsOf: Map<Int, Spot>, placement: Placement) -> Result<Bool, String>
+    ? "Whether the placement puts every anchor light at its spot."
+    match anchors
+        [] -> Result.Ok(true)
+        [anchor, ..rest] -> match Placing.position(placement, spotOf(spotsOf, anchor.id)?) == anchor.at
+            true -> allFit(rest, spotsOf, placement)
+            false -> Result.Ok(false)
+
+verify allFit
+    allFit([], {}, Placement(from = Spot(x = 0, y = 0), to = Spot(x = 0, y = 0), scale = 1, turn = Turn(swap = false, flipX = false, flipY = false))) => Result.Ok(true)
+    allFit([Anchor(id = 1, at = Spot(x = 3, y = 4))], {1 => Spot(x = 0, y = 0)}, Placement(from = Spot(x = 0, y = 0), to = Spot(x = 3, y = 4), scale = 1, turn = Turn(swap = false, flipX = false, flipY = false))) => Result.Ok(true)
+    allFit([Anchor(id = 1, at = Spot(x = 3, y = 5))], {1 => Spot(x = 0, y = 0)}, Placement(from = Spot(x = 0, y = 0), to = Spot(x = 3, y = 4), scale = 1, turn = Turn(swap = false, flipX = false, flipY = false))) => Result.Ok(false)
+
+fn spotOf(spotsOf: Map<Int, Spot>, id: Int) -> Result<Spot, String>
+    ? "Where a light was laid out."
+    match Map.get(spotsOf, id)
+        Option.Some(spot) -> Result.Ok(spot)
+        Option.None -> Result.Err("no light {id}")
+
+verify spotOf
+    spotOf({1 => Spot(x = 2, y = 3)}, 1) => Result.Ok(Spot(x = 2, y = 3))
+    spotOf({}, 2026) => Result.Err("no light 2026")
+
+fn whereIs(text: String, anchors: List<Anchor>, target: Int) -> Result<Spot, String>
+    ? "Where a light goes once the grid is set so the anchor lights are at their spots."
+    spotsOf = layout(Wiring.wiring(String.split(text, "\n"), {})?)?
+    Result.Ok(Placing.position(place(spotsOf, anchors)?, spotOf(spotsOf, target)?))
+
+verify whereIs
+    whereIs("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n", [Anchor(id = 1, at = Spot(x = 11, y = 20)), Anchor(id = 2, at = Spot(x = 10, y = 22)), Anchor(id = 3, at = Spot(x = 12, y = 20))], 7) => Result.Ok(Spot(x = 12, y = 22))
+    whereIs("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n", [Anchor(id = 1, at = Spot(x = 11, y = 20)), Anchor(id = 6, at = Spot(x = 11, y = 21))], 7) => Result.Err("the anchors leave the orientation open")
+    whereIs("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n", [Anchor(id = 1, at = Spot(x = 11, y = 20)), Anchor(id = 2, at = Spot(x = 10, y = 23))], 7) => Result.Err("no orientation puts the anchors in place")
+    whereIs("1-2\n3-4\n", [], 7) => Result.Err("no corner to start from")
+    whereIs("1-2,3\n4-2,3\n5-6,7\n8-6,7\n", [], 7) => Result.Err("light 5 is cut off from the grid")
+    whereIs("1-x", [], 7) => Result.Err("not a light: 'x'")
+
+verify whereIs law findsEveryLight
+    given size: Int = [2, 3, 4, 5]
+    given which: Int = 0..7
+    given scale: Int = [1, 3]
+    whereIs(Wiring.manual(size, 0, 0, []), anchorsFor(size, Placing.pick(Placing.allTurns(), which), scale), Wiring.label(size, size - 1, size - 1)) => Result.Ok(Placing.truth(Placing.pick(Placing.allTurns(), which), scale, size - 1, size - 1))
+
+verify whereIs law peelingAndLayingOutAgree
+    given size: Int = [3, 5, 7]
+    whereIs(Wiring.manual(size, 0, 0, []), anchorsFor(size, Placing.pick(Placing.allTurns(), 0), 1), middleLight(Wiring.manual(size, 0, 0, []))?) => Result.Ok(Placing.truth(Placing.pick(Placing.allTurns(), 0), 1, Int.div(size, 2), Int.div(size, 2)))
+
+verify layout law wiredLightsAreOneApart
+    given size: Int = 2..6
+    oneApart(Map.entries(Wiring.wiring(String.split(Wiring.manual(size, 0, 0, []), "\n"), {})?), layout(Wiring.wiring(String.split(Wiring.manual(size, 0, 0, []), "\n"), {})?)?) => true
+
+verify layout law fillsTheSquare
+    given size: Int = 2..6
+    Map.len(cells(Map.values(layout(Wiring.wiring(String.split(Wiring.manual(size, 0, 0, []), "\n"), {})?)?), size, {})) => size * size
+
+fn anchorsFor(size: Int, turn: Turn, scale: Int) -> List<Anchor>
+    ? "Spec helper: three anchors for the spec grid, at a corner and both its neighbours."
+    [Anchor(id = Wiring.label(size, 0, 0), at = Placing.truth(turn, scale, 0, 0)), Anchor(id = Wiring.label(size, 0, 1), at = Placing.truth(turn, scale, 0, 1)), Anchor(id = Wiring.label(size, 1, 0), at = Placing.truth(turn, scale, 1, 0))]
+
+verify anchorsFor
+    anchorsFor(2, Placing.pick(Placing.allTurns(), 0), 1) => [Anchor(id = 1, at = Spot(x = 50, y = 60)), Anchor(id = 38, at = Spot(x = 50, y = 61)), Anchor(id = 75, at = Spot(x = 51, y = 60))]
+
+fn oneApart(wired: List<Tuple<Int, Map<Int, Unit>>>, spotsOf: Map<Int, Spot>) -> Bool
+    ? "Spec helper: whether every wire joins two lights laid out one step apart."
+    match wired
+        [] -> true
+        [(id, others), ..rest] -> match Map.get(spotsOf, id)
+            Option.None -> false
+            Option.Some(here) -> match allNextTo(Map.keys(others), here, spotsOf)
+                true -> oneApart(rest, spotsOf)
+                false -> false
+
+verify oneApart
+    oneApart([], {}) => true
+    oneApart([(1, {2 => Unit})], {}) => false
+    oneApart([(1, {2 => Unit})], {1 => Spot(x = 0, y = 0), 2 => Spot(x = 1, y = 1)}) => false
+    oneApart([(1, {2 => Unit})], {1 => Spot(x = 0, y = 0), 2 => Spot(x = 0, y = 1)}) => true
+
+fn allNextTo(ids: List<Int>, here: Spot, spotsOf: Map<Int, Spot>) -> Bool
+    ? "Spec helper: whether every light in the list is laid out one step from here."
+    match ids
+        [] -> true
+        [id, ..rest] -> match Map.get(spotsOf, id)
+            Option.None -> false
+            Option.Some(there) -> match Placing.gap(here, there) == 1
+                true -> allNextTo(rest, here, spotsOf)
+                false -> false
+
+verify allNextTo
+    allNextTo([], Spot(x = 0, y = 0), {}) => true
+    allNextTo([2], Spot(x = 0, y = 0), {}) => false
+
+fn cells(laid: List<Spot>, size: Int, seen: Map<Int, Unit>) -> Map<Int, Unit>
+    ? "Spec helper: the distinct cells of a size by size square that the spots cover."
+    match laid
+        [] -> seen
+        [spot, ..rest] -> match Bool.and(Bool.and(spot.x >= 0, spot.x < size), Bool.and(spot.y >= 0, spot.y < size))
+            true -> cells(rest, size, Map.set(seen, spot.x * size + spot.y, Unit))
+            false -> cells(rest, size, seen)
+
+verify cells
+    cells([], 2, {}) => {}
+    cells([Spot(x = 0, y = 1), Spot(x = 0, y = 1), Spot(x = 2, y = 0), Spot(x = -1, y = 0)], 2, {}) => {1 => Unit}
 
 fn inputPath(args: List<String>) -> String
     ? "The first CLI argument, or input.txt."
@@ -263,6 +391,25 @@ verify inputPath
     inputPath(["example.txt"]) => "example.txt"
 
 fn main() -> Result<Unit, String>
-    ? "Reads the manual and prints the answer."
+    ? "Reads the manual and prints both answers."
     ! [Args.get, Console.print, Disk.readText]
-    Result.Ok(Console.print("Part 1: {solve(Disk.readText(inputPath(Args.get()))?)?}"))
+    text = Disk.readText(inputPath(Args.get()))?
+    Console.print("Part 1: {middleLight(text)?}")
+    Result.Ok(Console.print("Part 2: {shown(whereIs(text, puzzleAnchors(), 2026))}"))
+
+fn puzzleAnchors() -> List<Anchor>
+    ? "Where lights 1, 2 and 3 go in the real grid; the example uses others."
+    [Anchor(id = 1, at = Spot(x = 47, y = 30)), Anchor(id = 2, at = Spot(x = 29, y = 59)), Anchor(id = 3, at = Spot(x = 56, y = 35))]
+
+verify puzzleAnchors
+    List.len(puzzleAnchors()) => 3
+
+fn shown(spot: Result<Spot, String>) -> String
+    ? "Coordinates as x,y, or why there are none."
+    match spot
+        Result.Ok(at) -> "{at.x},{at.y}"
+        Result.Err(why) -> why
+
+verify shown
+    shown(Result.Ok(Spot(x = 12, y = 22))) => "12,22"
+    shown(Result.Err("no light 2026")) => "no light 2026"

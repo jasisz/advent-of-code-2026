@@ -1,0 +1,153 @@
+module Wiring
+    intent =
+        "Advent of Code 2026, day 6: reading the wiring manual of a grid of lights, and writing manuals of square grids for the laws."
+    exposes [wiring, label, manual, backwards]
+    effects []
+
+fn parseLine(line: String) -> Result<List<Int>, String>
+    ? "One line of the manual: the light first, then every light it is wired to."
+    match String.split(line, "-")
+        [first, others] -> lights(List.prepend(first, String.split(others, ",")), [])
+        _ -> Result.Err("not a wiring line: '{line}'")
+
+verify parseLine
+    parseLine("5-7,6,2") => Result.Ok([5, 7, 6, 2])
+    parseLine("7-8") => Result.Ok([7, 8])
+    parseLine("") => Result.Err("not a wiring line: ''")
+    parseLine("7") => Result.Err("not a wiring line: '7'")
+    parseLine("7-") => Result.Err("not a light: ''")
+    parseLine("7-x,8") => Result.Err("not a light: 'x'")
+
+fn lights(texts: List<String>, done: List<Int>) -> Result<List<Int>, String>
+    ? "Every light ID in the list, in order."
+    match texts
+        [] -> Result.Ok(List.reverse(done))
+        [text, ..rest] -> lights(rest, List.prepend(light(text)?, done))
+
+verify lights
+    lights([], []) => Result.Ok([])
+    lights(["1", " 2 "], []) => Result.Ok([1, 2])
+    lights(["1", "?"], []) => Result.Err("not a light: '?'")
+
+fn light(text: String) -> Result<Int, String>
+    ? "One light ID."
+    match Int.fromString(String.trim(text))
+        Result.Ok(id) -> Result.Ok(id)
+        Result.Err(_) -> Result.Err("not a light: '{text}'")
+
+verify light
+    light("42") => Result.Ok(42)
+    light("") => Result.Err("not a light: ''")
+
+fn wiring(lines: List<String>, wires: Map<Int, Map<Int, Unit>>) -> Result<Map<Int, Map<Int, Unit>>, String>
+    ? "Every light with the set of lights it is wired to, in both directions."
+    match lines
+        [] -> Result.Ok(wires)
+        [line, ..rest] -> match String.trim(line)
+            "" -> wiring(rest, wires)
+            text -> wiring(rest, wireAll(parseLine(text)?, wires))
+
+verify wiring
+    wiring([], {}) => Result.Ok({})
+    wiring(["1-2", "", "2-3"], {}) => Result.Ok({1 => {2 => Unit}, 2 => {1 => Unit, 3 => Unit}, 3 => {2 => Unit}})
+    wiring(["1-2", "oops"], {}) => Result.Err("not a wiring line: 'oops'")
+
+fn wireAll(ids: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "Wires the first light to each of the others."
+    match ids
+        [] -> wires
+        [from, ..others] -> wireFrom(from, others, wires)
+
+verify wireAll
+    wireAll([], {}) => {}
+    wireAll([1, 2, 3], {}) => {1 => {2 => Unit, 3 => Unit}, 2 => {1 => Unit}, 3 => {1 => Unit}}
+
+fn wireFrom(from: Int, others: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "Wires one light to each light in the list."
+    match others
+        [] -> wires
+        [to, ..rest] -> wireFrom(from, rest, wire(wire(wires, from, to), to, from))
+
+verify wireFrom
+    wireFrom(1, [], {}) => {}
+    wireFrom(1, [2], {}) => {1 => {2 => Unit}, 2 => {1 => Unit}}
+
+fn wire(wires: Map<Int, Map<Int, Unit>>, from: Int, to: Int) -> Map<Int, Map<Int, Unit>>
+    ? "Records that one light has a wire to another."
+    Map.set(wires, from, Map.set(Option.withDefault(Map.get(wires, from), {}), to, Unit))
+
+verify wire
+    wire({}, 1, 2) => {1 => {2 => Unit}}
+    wire({1 => {2 => Unit}}, 1, 2) => {1 => {2 => Unit}}
+    wire({1 => {2 => Unit}}, 1, 3) => {1 => {2 => Unit, 3 => Unit}}
+
+verify wire law isIdempotent
+    given from: Int = [1, 2, 3]
+    given to: Int = [1, 2, 3]
+    given wires: Map<Int, Map<Int, Unit>> = [{}, {1 => {2 => Unit}}, {2 => {1 => Unit, 3 => Unit}}]
+    wire(wire(wires, from, to), from, to) => wire(wires, from, to)
+
+fn label(size: Int, row: Int, col: Int) -> Int
+    ? "Spec helper: a scrambled but distinct ID for each light of a grid up to 10 by 10."
+    Int.mod((row * size + col) * 37, 101) + 1
+
+verify label
+    label(3, 0, 0) => 1
+    label(3, 1, 1) => 48
+    label(10, 9, 9) => 28
+
+fn manual(size: Int, row: Int, col: Int, done: List<String>) -> String
+    ? "Spec helper: the manual of a size by size grid, each light wired to its right and lower neighbours."
+    match row >= size
+        true -> String.join(List.reverse(done), "\n")
+        false -> match col >= size
+            true -> manual(size, row + 1, 0, done)
+            false -> manualLine(size, row, col, row + 1, col + 1, done)
+
+verify manualLine
+    manualLine(2, 0, 0, 1, 1, []) => "1-38,75\n38-11\n75-11"
+
+fn manualLine(size: Int, row: Int, col: Int, below: Int, right: Int, done: List<String>) -> String
+    ? "Spec helper: writes one light's line and moves on to the next light."
+    manual(size, row, right, withLine(done, label(size, row, col), neighbours(size, [right < size, below < size], [label(size, row, right), label(size, below, col)], [])))
+
+verify manual
+    manual(0, 0, 0, []) => ""
+    manual(2, 0, 0, []) => "1-38,75\n38-11\n75-11"
+
+fn backwards(size: Int, row: Int, col: Int, done: List<String>) -> String
+    ? "Spec helper: the same grid, each light wired to its left and upper neighbours instead."
+    match row >= size
+        true -> String.join(done, "\n")
+        false -> match col >= size
+            true -> backwards(size, row + 1, 0, done)
+            false -> backwards(size, row, col + 1, withLine(done, label(size, row, col), neighbours(size, [col > 0, row > 0], [label(size, row, col - 1), label(size, row - 1, col)], [])))
+
+verify backwards
+    backwards(0, 0, 0, []) => ""
+    backwards(2, 0, 0, []) => "11-75,38\n75-1\n38-1"
+
+fn neighbours(size: Int, present: List<Bool>, ids: List<Int>, done: List<String>) -> List<String>
+    ? "Spec helper: the IDs whose neighbour exists."
+    match present
+        [] -> List.reverse(done)
+        [here, ..rest] -> match ids
+            [] -> List.reverse(done)
+            [id, ..others] -> match here
+                true -> neighbours(size, rest, others, List.prepend("{id}", done))
+                false -> neighbours(size, rest, others, done)
+
+verify neighbours
+    neighbours(2, [], [], []) => []
+    neighbours(2, [true], [], []) => []
+    neighbours(2, [true, false, true], [1, 2, 3], []) => ["1", "3"]
+
+fn withLine(done: List<String>, id: Int, others: List<String>) -> List<String>
+    ? "Spec helper: adds a manual line for a light that has wires to write."
+    match others
+        [] -> done
+        _ -> List.prepend("{id}-{String.join(others, ",")}", done)
+
+verify withLine
+    withLine([], 1, []) => []
+    withLine([], 1, ["2", "3"]) => ["1-2,3"]
