@@ -1,0 +1,268 @@
+module Day06
+    intent =
+        "Advent of Code 2026, day 6: Obscured Airfield."
+        "Untangles a square grid of lights from its wiring manual and finds the light exactly in the middle."
+    exposes [parseLine, wiring, peeled, middle, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+decision PeelLikeAnOnion
+    date = "2026-12-06"
+    reason =
+        "In a square grid only the lights on the rim have fewer than four wires, so taking every such light away leaves the next smaller square."
+        "Peeling rim after rim never needs to know where north is, which the manual does not say."
+        "An odd square ends as one light, the middle; an even square ends with nothing left, and so has no middle."
+    chosen = "PeelRims"
+    rejected = ["LayOutTheGridFromACorner"]
+    impacts = [peeled, middle]
+
+fn parseLine(line: String) -> Result<List<Int>, String>
+    ? "One line of the manual: the light first, then every light it is wired to."
+    match String.split(line, "-")
+        [first, others] -> lights(List.prepend(first, String.split(others, ",")), [])
+        _ -> Result.Err("not a wiring line: '{line}'")
+
+verify parseLine
+    parseLine("5-7,6,2") => Result.Ok([5, 7, 6, 2])
+    parseLine("7-8") => Result.Ok([7, 8])
+    parseLine("") => Result.Err("not a wiring line: ''")
+    parseLine("7") => Result.Err("not a wiring line: '7'")
+    parseLine("7-") => Result.Err("not a light: ''")
+    parseLine("7-x,8") => Result.Err("not a light: 'x'")
+
+fn lights(texts: List<String>, done: List<Int>) -> Result<List<Int>, String>
+    ? "Every light ID in the list, in order."
+    match texts
+        [] -> Result.Ok(List.reverse(done))
+        [text, ..rest] -> lights(rest, List.prepend(light(text)?, done))
+
+verify lights
+    lights([], []) => Result.Ok([])
+    lights(["1", " 2 "], []) => Result.Ok([1, 2])
+    lights(["1", "?"], []) => Result.Err("not a light: '?'")
+
+fn light(text: String) -> Result<Int, String>
+    ? "One light ID."
+    match Int.fromString(String.trim(text))
+        Result.Ok(id) -> Result.Ok(id)
+        Result.Err(_) -> Result.Err("not a light: '{text}'")
+
+verify light
+    light("42") => Result.Ok(42)
+    light("") => Result.Err("not a light: ''")
+
+fn wiring(lines: List<String>, wires: Map<Int, Map<Int, Unit>>) -> Result<Map<Int, Map<Int, Unit>>, String>
+    ? "Every light with the set of lights it is wired to, in both directions."
+    match lines
+        [] -> Result.Ok(wires)
+        [line, ..rest] -> match String.trim(line)
+            "" -> wiring(rest, wires)
+            text -> wiring(rest, wireAll(parseLine(text)?, wires))
+
+verify wiring
+    wiring([], {}) => Result.Ok({})
+    wiring(["1-2", "", "2-3"], {}) => Result.Ok({1 => {2 => Unit}, 2 => {1 => Unit, 3 => Unit}, 3 => {2 => Unit}})
+    wiring(["1-2", "oops"], {}) => Result.Err("not a wiring line: 'oops'")
+
+fn wireAll(ids: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "Wires the first light to each of the others."
+    match ids
+        [] -> wires
+        [from, ..others] -> wireFrom(from, others, wires)
+
+verify wireAll
+    wireAll([], {}) => {}
+    wireAll([1, 2, 3], {}) => {1 => {2 => Unit, 3 => Unit}, 2 => {1 => Unit}, 3 => {1 => Unit}}
+
+fn wireFrom(from: Int, others: List<Int>, wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "Wires one light to each light in the list."
+    match others
+        [] -> wires
+        [to, ..rest] -> wireFrom(from, rest, wire(wire(wires, from, to), to, from))
+
+verify wireFrom
+    wireFrom(1, [], {}) => {}
+    wireFrom(1, [2], {}) => {1 => {2 => Unit}, 2 => {1 => Unit}}
+
+fn wire(wires: Map<Int, Map<Int, Unit>>, from: Int, to: Int) -> Map<Int, Map<Int, Unit>>
+    ? "Records that one light has a wire to another."
+    Map.set(wires, from, Map.set(Option.withDefault(Map.get(wires, from), {}), to, Unit))
+
+verify wire
+    wire({}, 1, 2) => {1 => {2 => Unit}}
+    wire({1 => {2 => Unit}}, 1, 2) => {1 => {2 => Unit}}
+    wire({1 => {2 => Unit}}, 1, 3) => {1 => {2 => Unit, 3 => Unit}}
+
+verify wire law isIdempotent
+    given from: Int = [1, 2, 3]
+    given to: Int = [1, 2, 3]
+    given wires: Map<Int, Map<Int, Unit>> = [{}, {1 => {2 => Unit}}, {2 => {1 => Unit, 3 => Unit}}]
+    wire(wire(wires, from, to), from, to) => wire(wires, from, to)
+
+fn peeled(wires: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "The lights left once every light with fewer than four wires to the rest is taken away."
+    inside(Map.entries(wires), wires, {})
+
+verify peeled
+    peeled({}) => {}
+    peeled({1 => {2 => Unit}, 2 => {1 => Unit}}) => {}
+
+fn inside(candidates: List<Tuple<Int, Map<Int, Unit>>>, wires: Map<Int, Map<Int, Unit>>, kept: Map<Int, Map<Int, Unit>>) -> Map<Int, Map<Int, Unit>>
+    ? "Keeps the lights from the list that still have at least four wires to lights in the grid."
+    match candidates
+        [] -> kept
+        [(id, others), ..rest] -> match stillWired(Map.keys(others), wires, 0) >= 4
+            true -> inside(rest, wires, Map.set(kept, id, others))
+            false -> inside(rest, wires, kept)
+
+verify inside
+    inside([], {}, {}) => {}
+    inside([(5, {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit})], {5 => {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit}, 1 => {5 => Unit}, 2 => {5 => Unit}, 3 => {5 => Unit}, 4 => {5 => Unit}}, {}) => {5 => {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit}}
+    inside([(5, {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit})], {5 => {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit}, 1 => {5 => Unit}, 2 => {5 => Unit}, 3 => {5 => Unit}}, {}) => {}
+
+fn stillWired(others: List<Int>, wires: Map<Int, Map<Int, Unit>>, count: Int) -> Int
+    ? "How many of the lights are still in the grid."
+    match others
+        [] -> count
+        [id, ..rest] -> match Map.has(wires, id)
+            true -> stillWired(rest, wires, count + 1)
+            false -> stillWired(rest, wires, count)
+
+verify stillWired
+    stillWired([], {}, 0) => 0
+    stillWired([1, 2, 3], {1 => {2 => Unit}, 3 => {2 => Unit}}, 0) => 2
+
+fn middle(wires: Map<Int, Map<Int, Unit>>) -> Result<Int, String>
+    ? "The one light left after peeling rim after rim."
+    match Map.keys(wires)
+        [] -> Result.Err("no light in the middle")
+        [only] -> Result.Ok(only)
+        _ -> peelAgain(wires, peeled(wires))
+
+verify middle
+    middle({}) => Result.Err("no light in the middle")
+    middle({7 => {7 => Unit}}) => Result.Ok(7)
+    middle({1 => {2 => Unit}, 2 => {1 => Unit}}) => Result.Err("no light in the middle")
+    middle({1 => {2 => Unit, 3 => Unit, 4 => Unit, 5 => Unit}, 2 => {1 => Unit, 3 => Unit, 4 => Unit, 5 => Unit}, 3 => {1 => Unit, 2 => Unit, 4 => Unit, 5 => Unit}, 4 => {1 => Unit, 2 => Unit, 3 => Unit, 5 => Unit}, 5 => {1 => Unit, 2 => Unit, 3 => Unit, 4 => Unit}}) => Result.Err("not a square grid")
+
+fn peelAgain(wires: Map<Int, Map<Int, Unit>>, inner: Map<Int, Map<Int, Unit>>) -> Result<Int, String>
+    ? "Keeps peeling while that still takes lights away."
+    match Map.len(inner) < Map.len(wires)
+        true -> middle(inner)
+        false -> Result.Err("not a square grid")
+
+verify peelAgain
+    peelAgain({1 => {2 => Unit}, 2 => {1 => Unit}}, {2 => {1 => Unit}}) => Result.Ok(2)
+    peelAgain({1 => {2 => Unit}}, {1 => {2 => Unit}}) => Result.Err("not a square grid")
+
+fn solve(text: String) -> Result<Int, String>
+    ? "The ID of the light exactly in the middle of the grid."
+    middle(wiring(String.split(text, "\n"), {})?)
+
+verify solve
+    solve("7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n") => Result.Ok(6)
+    solve("") => Result.Err("no light in the middle")
+    solve("1-2\n2-x") => Result.Err("not a light: 'x'")
+
+verify solve law findsTheMiddleOfEveryOddSquare
+    given size: Int = [3, 5, 7, 9]
+    solve(manual(size, 0, 0, [])) => Result.Ok(label(size, Int.div(size, 2), Int.div(size, 2)))
+
+verify solve law evenSquaresHaveNoMiddle
+    given size: Int = [2, 4, 6, 8]
+    solve(manual(size, 0, 0, [])) => Result.Err("no light in the middle")
+
+verify solve law wiresCanBeWrittenFromEitherEnd
+    given size: Int = [2, 3, 4, 5, 7]
+    solve(backwards(size, 0, 0, [])) => solve(manual(size, 0, 0, []))
+
+verify solve law repeatingTheManualChangesNothing
+    given size: Int = [2, 3, 5]
+    solve("{manual(size, 0, 0, [])}\n{backwards(size, 0, 0, [])}") => solve(manual(size, 0, 0, []))
+
+verify solve law lineOrderDoesNotMatter
+    given size: Int = [3, 4, 5, 7]
+    solve(String.join(List.reverse(String.split(manual(size, 0, 0, []), "\n")), "\n")) => solve(manual(size, 0, 0, []))
+
+verify peeled law takesOffExactlyTheRim
+    given size: Int = 2..9
+    Map.len(peeled(wiring(String.split(manual(size, 0, 0, []), "\n"), {})?)) => (size - 2) * (size - 2)
+
+fn label(size: Int, row: Int, col: Int) -> Int
+    ? "Spec helper: a scrambled but distinct ID for each light of a grid up to 10 by 10."
+    Int.mod((row * size + col) * 37, 101) + 1
+
+verify label
+    label(3, 0, 0) => 1
+    label(3, 1, 1) => 48
+    label(10, 9, 9) => 28
+
+fn manual(size: Int, row: Int, col: Int, done: List<String>) -> String
+    ? "Spec helper: the manual of a size by size grid, each light wired to its right and lower neighbours."
+    match row >= size
+        true -> String.join(List.reverse(done), "\n")
+        false -> match col >= size
+            true -> manual(size, row + 1, 0, done)
+            false -> manualLine(size, row, col, row + 1, col + 1, done)
+
+verify manualLine
+    manualLine(2, 0, 0, 1, 1, []) => "1-38,75\n38-11\n75-11"
+
+fn manualLine(size: Int, row: Int, col: Int, below: Int, right: Int, done: List<String>) -> String
+    ? "Spec helper: writes one light's line and moves on to the next light."
+    manual(size, row, right, withLine(done, label(size, row, col), neighbours(size, [right < size, below < size], [label(size, row, right), label(size, below, col)], [])))
+
+verify manual
+    manual(0, 0, 0, []) => ""
+    manual(2, 0, 0, []) => "1-38,75\n38-11\n75-11"
+
+fn backwards(size: Int, row: Int, col: Int, done: List<String>) -> String
+    ? "Spec helper: the same grid, each light wired to its left and upper neighbours instead."
+    match row >= size
+        true -> String.join(done, "\n")
+        false -> match col >= size
+            true -> backwards(size, row + 1, 0, done)
+            false -> backwards(size, row, col + 1, withLine(done, label(size, row, col), neighbours(size, [col > 0, row > 0], [label(size, row, col - 1), label(size, row - 1, col)], [])))
+
+verify backwards
+    backwards(0, 0, 0, []) => ""
+    backwards(2, 0, 0, []) => "11-75,38\n75-1\n38-1"
+
+fn neighbours(size: Int, present: List<Bool>, ids: List<Int>, done: List<String>) -> List<String>
+    ? "Spec helper: the IDs whose neighbour exists."
+    match present
+        [] -> List.reverse(done)
+        [here, ..rest] -> match ids
+            [] -> List.reverse(done)
+            [id, ..others] -> match here
+                true -> neighbours(size, rest, others, List.prepend("{id}", done))
+                false -> neighbours(size, rest, others, done)
+
+verify neighbours
+    neighbours(2, [], [], []) => []
+    neighbours(2, [true], [], []) => []
+    neighbours(2, [true, false, true], [1, 2, 3], []) => ["1", "3"]
+
+fn withLine(done: List<String>, id: Int, others: List<String>) -> List<String>
+    ? "Spec helper: adds a manual line for a light that has wires to write."
+    match others
+        [] -> done
+        _ -> List.prepend("{id}-{String.join(others, ",")}", done)
+
+verify withLine
+    withLine([], 1, []) => []
+    withLine([], 1, ["2", "3"]) => ["1-2,3"]
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the manual and prints the answer."
+    ! [Args.get, Console.print, Disk.readText]
+    Result.Ok(Console.print("Part 1: {solve(Disk.readText(inputPath(Args.get()))?)?}"))
