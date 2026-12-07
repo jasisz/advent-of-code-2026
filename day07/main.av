@@ -1,39 +1,44 @@
 module Day07
     intent =
         "Advent of Code 2026, day 7: Lava Flows."
-        "Follows location instructions, some fixed, some relative to another location and some halfway between two, to find the SHOVEL."
-    exposes [parseLine, instructions, located, solve, main]
+        "Reads location instructions, some fixed, some relative to another location and some halfway between two, as equations and works out the SHOVEL and the X."
+    exposes [parseLine, clues, equation, pinned, solve, barrel, main]
     effects [Args.get, Console.print, Disk.readText]
 
-decision ResolveOnDemandWithAStack
+decision EveryInstructionIsAnEquation
     date = "2026-12-07"
     reason =
-        "Most instructions have nothing to do with the shovel, and some of them point at locations nobody describes, so working out every location up front could fail for no reason."
-        "Only the locations the shovel needs are worked out, starting from the shovel and going down to the fixed ones."
-        "An explicit stack instead of recursion keeps that a loop however long the chain gets, and the set of locations on the stack catches one that needs itself."
-    chosen = "StackOfLocationsInProgress"
-    rejected = ["ResolveEveryLocation", "RecursiveLookup"]
-    impacts = [located]
+        "Some locations are described more than once, and the X sits between two locations that no instruction places directly."
+        "Read as equations, a second description lets you work backwards: from where B is and that B is a step from A, A follows; from a midpoint and one end, the other end follows."
+        "Filling in one unknown at a time is not enough: in X is between P and Q with X is +1,+1 from P, neither P nor Q is ever alone."
+        "So the instructions are solved as a linear system by Gaussian elimination, in integers divided through by their gcd; an equation that reduces to 0 = 0 is a repeat that agrees, and to anything else a contradiction."
+    chosen = "GaussianElimination"
+    rejected = ["ResolveOnDemandWithAStack", "PropagateOneUnknownAtATime"]
+    impacts = [pinned, added]
 
 record Spot
     x: Int
     y: Int
+
+record Clue
+    name: String
+    rule: Rule
 
 type Rule
     At(Spot)
     From(Spot, String)
     Between(String, String)
 
-fn parseLine(line: String) -> Result<Tuple<String, Rule>, String>
+fn parseLine(line: String) -> Result<Clue, String>
     ? "One instruction: the location it names and how to find it."
     match String.split(line, " is ")
-        [name, how] -> Result.Ok((name, rule(how, line)?))
+        [name, how] -> Result.Ok(Clue(name = name, rule = rule(how, line)?))
         _ -> Result.Err("not an instruction: '{line}'")
 
 verify parseLine
-    parseLine("A is at 10606,13707") => Result.Ok(("A", Rule.At(Spot(x = 10606, y = 13707))))
-    parseLine("B is +17,-161 from A") => Result.Ok(("B", Rule.From(Spot(x = 17, y = -161), "A")))
-    parseLine("SHOVEL is between F and C") => Result.Ok(("SHOVEL", Rule.Between("F", "C")))
+    parseLine("A is at 10606,13707") => Result.Ok(Clue(name = "A", rule = Rule.At(Spot(x = 10606, y = 13707))))
+    parseLine("B is +17,-161 from A") => Result.Ok(Clue(name = "B", rule = Rule.From(Spot(x = 17, y = -161), "A")))
+    parseLine("SHOVEL is between F and C") => Result.Ok(Clue(name = "SHOVEL", rule = Rule.Between("F", "C")))
     parseLine("") => Result.Err("not an instruction: ''")
     parseLine("A is somewhere") => Result.Err("not an instruction: 'A is somewhere'")
 
@@ -95,162 +100,276 @@ verify coordinate
     coordinate("-161") => Result.Ok(-161)
     coordinate("") => Result.Err("not a number: ''")
 
-fn instructions(lines: List<String>, rules: Map<String, Rule>) -> Result<Map<String, Rule>, String>
-    ? "Every instruction, by the location it names."
+fn clues(lines: List<String>, done: List<Clue>) -> Result<List<Clue>, String>
+    ? "Every instruction, in order, repeats included."
     match lines
-        [] -> Result.Ok(rules)
+        [] -> Result.Ok(List.reverse(done))
         [line, ..rest] -> match String.trim(line)
-            "" -> instructions(rest, rules)
-            text -> instructions(rest, withRule(rules, parseLine(text)?))
+            "" -> clues(rest, done)
+            text -> clues(rest, List.prepend(parseLine(text)?, done))
 
-verify instructions
-    instructions([], {}) => Result.Ok({})
-    instructions(["A is at 1,2", "", "B is between A and A"], {}) => Result.Ok({"A" => Rule.At(Spot(x = 1, y = 2)), "B" => Rule.Between("A", "A")})
-    instructions(["A is"], {}) => Result.Err("not an instruction: 'A is'")
+verify clues
+    clues([], []) => Result.Ok([])
+    clues(["A is at 1,2", "", "A is between B and B"], []) => Result.Ok([Clue(name = "A", rule = Rule.At(Spot(x = 1, y = 2))), Clue(name = "A", rule = Rule.Between("B", "B"))])
+    clues(["A is"], []) => Result.Err("not an instruction: 'A is'")
 
-fn withRule(rules: Map<String, Rule>, named: Tuple<String, Rule>) -> Map<String, Rule>
-    ? "Adds one named instruction."
-    match named
-        (name, how) -> Map.set(rules, name, how)
+record Equation
+    terms: Map<String, Int>
+    total: Spot
 
-verify withRule
-    withRule({}, ("A", Rule.Between("B", "C"))) => {"A" => Rule.Between("B", "C")}
+fn equation(clue: Clue) -> Equation
+    ? "An instruction as a linear equation: the sum of coefficient * location over its terms equals the total."
+    match clue.rule
+        Rule.At(at) -> Equation(terms = {clue.name => 1}, total = at)
+        Rule.From(step, origin) -> Equation(terms = withTerm(withTerm({}, clue.name, 1), origin, -1), total = step)
+        Rule.Between(first, second) -> Equation(terms = withTerm(withTerm(withTerm({}, clue.name, 2), first, -1), second, -1), total = Spot(x = 0, y = 0))
 
-fn located(name: String, rules: Map<String, Rule>) -> Result<Spot, String>
-    ? "Where a location is, working out only the locations it needs."
-    known = settle([name], rules, {}, {name => Unit})?
-    match Map.get(known, name)
-        Option.Some(at) -> Result.Ok(at)
-        Option.None -> Result.Err("lost track of {name}")
+verify equation
+    equation(Clue(name = "A", rule = Rule.At(Spot(x = 1, y = 2)))) => Equation(terms = {"A" => 1}, total = Spot(x = 1, y = 2))
+    equation(Clue(name = "B", rule = Rule.From(Spot(x = 17, y = -161), "A"))) => Equation(terms = {"A" => -1, "B" => 1}, total = Spot(x = 17, y = -161))
+    equation(Clue(name = "D", rule = Rule.Between("E", "B"))) => Equation(terms = {"B" => -1, "D" => 2, "E" => -1}, total = Spot(x = 0, y = 0))
+    equation(Clue(name = "G", rule = Rule.From(Spot(x = 0, y = 0), "G"))) => Equation(terms = {}, total = Spot(x = 0, y = 0))
+
+fn withTerm(terms: Map<String, Int>, name: String, times: Int) -> Map<String, Int>
+    ? "Adds times * name to a sum of terms, dropping a term that cancels out."
+    sum = Option.withDefault(Map.get(terms, name), 0) + times
+    match sum == 0
+        true -> Map.remove(terms, name)
+        false -> Map.set(terms, name, sum)
+
+verify withTerm
+    withTerm({}, "A", 2) => {"A" => 2}
+    withTerm({"A" => 2}, "A", -2) => {}
+
+verify withTerm law addingThenTakingAwayChangesNothing
+    given terms: Map<String, Int> = [{}, {"A" => 1}, {"A" => -3, "B" => 2}]
+    given name: String = ["A", "B", "C"]
+    given times: Int = [-2, 1, 5]
+    withTerm(withTerm(terms, name, times), name, 0 - times) => terms
+
+fn pinned(all: List<Clue>, pivots: Map<String, Equation>) -> Result<Map<String, Equation>, String>
+    ? "Gaussian elimination: each equation, reduced by the pivots so far, becomes a new pivot, a check, or a contradiction."
+    match all
+        [] -> Result.Ok(pivots)
+        [clue, ..rest] -> pinned(rest, added(reduced(equation(clue), pivots), pivots)?)
+
+verify pinned
+    pinned([], {}) => Result.Ok({})
+    pinned([Clue(name = "A", rule = Rule.At(Spot(x = 0, y = 0))), Clue(name = "A", rule = Rule.At(Spot(x = 1, y = 0)))], {}) => Result.Err("the instructions contradict each other")
+    pinned([Clue(name = "B", rule = Rule.From(Spot(x = 1, y = 0), "A")), Clue(name = "A", rule = Rule.At(Spot(x = 0, y = 0)))], {}) => Result.Ok({"A" => Equation(terms = {"A" => 1}, total = Spot(x = 0, y = 0)), "B" => Equation(terms = {"B" => -1}, total = Spot(x = -1, y = 0))})
+
+fn reduced(eq: Equation, pivots: Map<String, Equation>) -> Equation
+    ? "The equation with every pivot location eliminated."
+    reducedBy(Map.keys(eq.terms), eq, pivots)
+
+verify reduced
+    reduced(Equation(terms = {"A" => 1, "B" => -1}, total = Spot(x = 1, y = 1)), {}) => Equation(terms = {"A" => 1, "B" => -1}, total = Spot(x = 1, y = 1))
+
+fn reducedBy(names: List<String>, eq: Equation, pivots: Map<String, Equation>) -> Equation
+    ? "Eliminates the pivot locations among the names; pivots mention no other pivot, so one pass is enough."
+    match names
+        [] -> eq
+        [name, ..rest] -> match Map.get(pivots, name)
+            Option.None -> reducedBy(rest, eq, pivots)
+            Option.Some(pivot) -> reducedBy(rest, eliminated(eq, name, pivot), pivots)
+
+verify reducedBy
+    reducedBy([], Equation(terms = {}, total = Spot(x = 0, y = 0)), {}) => Equation(terms = {}, total = Spot(x = 0, y = 0))
+    reducedBy(["A", "B"], Equation(terms = {"A" => -1, "B" => 1}, total = Spot(x = 17, y = -161)), {"A" => Equation(terms = {"A" => 1}, total = Spot(x = 10606, y = 13707))}) => Equation(terms = {"B" => 1}, total = Spot(x = 10623, y = 13546))
+
+fn eliminated(eq: Equation, name: String, pivot: Equation) -> Equation
+    ? "The equation with one location cancelled out using the pivot equation for it."
+    simplest(combined(scaled(eq, coefficient(pivot, name)), Map.entries(pivot.terms), pivot.total, 0 - coefficient(eq, name)))
+
+verify eliminated
+    eliminated(Equation(terms = {"A" => -1, "D" => 2}, total = Spot(x = 0, y = 0)), "A", Equation(terms = {"A" => 1, "B" => -1}, total = Spot(x = 2, y = 4))) => Equation(terms = {"B" => -1, "D" => 2}, total = Spot(x = 2, y = 4))
+
+verify eliminated law cancelsTheLocation
+    given eq: Equation = [Equation(terms = {"A" => -1, "D" => 2}, total = Spot(x = 0, y = 0)), Equation(terms = {"A" => 3, "B" => 1}, total = Spot(x = 5, y = -1))]
+    given pivot: Equation = [Equation(terms = {"A" => 1, "B" => -1}, total = Spot(x = 2, y = 4)), Equation(terms = {"A" => 2, "C" => 2}, total = Spot(x = 0, y = 6))]
+    Map.has(eliminated(eq, "A", pivot).terms, "A") => false
+
+fn coefficient(eq: Equation, name: String) -> Int
+    ? "How many times a location counts in the equation."
+    Option.withDefault(Map.get(eq.terms, name), 0)
+
+verify coefficient
+    coefficient(Equation(terms = {"A" => -2}, total = Spot(x = 0, y = 0)), "A") => -2
+    coefficient(Equation(terms = {}, total = Spot(x = 0, y = 0)), "A") => 0
+
+fn scaled(eq: Equation, factor: Int) -> Equation
+    ? "Both sides of the equation multiplied by a factor."
+    combined(Equation(terms = {}, total = Spot(x = 0, y = 0)), Map.entries(eq.terms), eq.total, factor)
+
+verify scaled
+    scaled(Equation(terms = {"A" => 1, "B" => -2}, total = Spot(x = 3, y = 0)), 2) => Equation(terms = {"A" => 2, "B" => -4}, total = Spot(x = 6, y = 0))
+
+fn combined(eq: Equation, terms: List<Tuple<String, Int>>, total: Spot, factor: Int) -> Equation
+    ? "The equation plus factor times another one, given by its terms and total."
+    match terms
+        [] -> Equation(terms = eq.terms, total = Spot(x = eq.total.x + factor * total.x, y = eq.total.y + factor * total.y))
+        [(name, times), ..rest] -> combined(Equation(terms = withTerm(eq.terms, name, factor * times), total = eq.total), rest, total, factor)
+
+verify combined
+    combined(Equation(terms = {"A" => 2}, total = Spot(x = 1, y = 1)), [], Spot(x = 1, y = 0), 3) => Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 1))
+    combined(Equation(terms = {"A" => 2}, total = Spot(x = 1, y = 1)), [("A", 1), ("B", 1)], Spot(x = 1, y = 0), -2) => Equation(terms = {"B" => -2}, total = Spot(x = -1, y = 1))
+
+fn simplest(eq: Equation) -> Equation
+    ? "The equation divided through by the greatest common divisor of all its numbers, so they stay small."
+    divided(eq, Map.entries(eq.terms), commonDivisor(Map.values(eq.terms), gcd(magnitude(eq.total.x), magnitude(eq.total.y))))
+
+verify simplest
+    simplest(Equation(terms = {"A" => 2, "B" => -4}, total = Spot(x = 6, y = 0))) => Equation(terms = {"A" => 1, "B" => -2}, total = Spot(x = 3, y = 0))
+    simplest(Equation(terms = {}, total = Spot(x = 0, y = 0))) => Equation(terms = {}, total = Spot(x = 0, y = 0))
+    simplest(Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 3))) => Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 3))
+
+verify simplest law ignoresAPositiveFactor
+    given eq: Equation = [Equation(terms = {"A" => 1, "B" => -2}, total = Spot(x = 3, y = 0)), Equation(terms = {"A" => 2, "C" => -1}, total = Spot(x = 0, y = 0)), Equation(terms = {"A" => 2}, total = Spot(x = 5, y = -7))]
+    given factor: Int = [1, 2, 3, 12]
+    simplest(scaled(eq, factor)) => simplest(eq)
+
+fn commonDivisor(values: List<Int>, done: Int) -> Int
+    ? "The greatest common divisor of the numbers and done."
+    match values
+        [] -> done
+        [value, ..rest] -> commonDivisor(rest, gcd(done, magnitude(value)))
+
+verify commonDivisor
+    commonDivisor([], 0) => 0
+    commonDivisor([4, -6], 10) => 2
+
+fn gcd(a: Int, b: Int) -> Int
+    ? "Euclid's greatest common divisor of two numbers that are not negative."
+    match b == 0
+        true -> a
+        false -> gcd(b, Result.withDefault(Int.mod(a, b), 0))
+
+verify gcd
+    gcd(12, 18) => 6
+    gcd(0, 5) => 5
+    gcd(7, 0) => 7
+
+fn divided(eq: Equation, terms: List<Tuple<String, Int>>, by: Int) -> Equation
+    ? "The equation divided through by a common divisor of all its numbers; 0 and 1 change nothing."
+    match by <= 1
+        true -> eq
+        false -> Equation(terms = dividedTerms(terms, by, {}), total = Spot(x = Result.withDefault(Int.div(eq.total.x, by), 0), y = Result.withDefault(Int.div(eq.total.y, by), 0)))
+
+verify divided
+    divided(Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 6)), [("A", 2)], 2) => Equation(terms = {"A" => 1}, total = Spot(x = 2, y = 3))
+    divided(Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 6)), [("A", 2)], 1) => Equation(terms = {"A" => 2}, total = Spot(x = 4, y = 6))
+
+fn dividedTerms(terms: List<Tuple<String, Int>>, by: Int, done: Map<String, Int>) -> Map<String, Int>
+    ? "Every coefficient divided by a common divisor."
+    match terms
+        [] -> done
+        [(name, times), ..rest] -> dividedTerms(rest, by, Map.set(done, name, Result.withDefault(Int.div(times, by), 0)))
+
+verify dividedTerms
+    dividedTerms([], 2, {}) => {}
+    dividedTerms([("A", -4)], 2, {}) => {"A" => -2}
+
+fn magnitude(value: Int) -> Int
+    ? "The value without its sign."
+    match value < 0
+        true -> 0 - value
+        false -> value
+
+verify magnitude
+    magnitude(-3) => 3
+    magnitude(3) => 3
+
+fn added(eq: Equation, pivots: Map<String, Equation>) -> Result<Map<String, Equation>, String>
+    ? "A reduced equation joins the pivots, after its location is eliminated from the others; with no locations left it has to say 0 = 0."
+    match Map.keys(eq.terms)
+        [] -> match eq.total == Spot(x = 0, y = 0)
+            true -> Result.Ok(pivots)
+            false -> Result.Err("the instructions contradict each other")
+        [name, .._] -> Result.Ok(Map.set(cleared(Map.entries(pivots), name, eq, pivots), name, eq))
+
+verify added
+    added(Equation(terms = {}, total = Spot(x = 0, y = 0)), {}) => Result.Ok({})
+    added(Equation(terms = {}, total = Spot(x = 0, y = 1)), {}) => Result.Err("the instructions contradict each other")
+    added(Equation(terms = {"A" => 1}, total = Spot(x = 3, y = 3)), {"B" => Equation(terms = {"A" => -1, "B" => 1}, total = Spot(x = 1, y = 0))}) => Result.Ok({"A" => Equation(terms = {"A" => 1}, total = Spot(x = 3, y = 3)), "B" => Equation(terms = {"B" => 1}, total = Spot(x = 4, y = 3))})
+
+fn cleared(entries: List<Tuple<String, Equation>>, name: String, eq: Equation, pivots: Map<String, Equation>) -> Map<String, Equation>
+    ? "Eliminates a new pivot location from every pivot equation that mentions it."
+    match entries
+        [] -> pivots
+        [(key, pivot), ..rest] -> match Map.has(pivot.terms, name)
+            true -> cleared(rest, name, eq, Map.set(pivots, key, eliminated(pivot, name, eq)))
+            false -> cleared(rest, name, eq, pivots)
+
+verify cleared
+    cleared([], "A", Equation(terms = {"A" => 1}, total = Spot(x = 0, y = 0)), {}) => {}
+    cleared([("B", Equation(terms = {"A" => 1, "B" => 1}, total = Spot(x = 0, y = 0))), ("C", Equation(terms = {"C" => 1}, total = Spot(x = 5, y = 5)))], "A", Equation(terms = {"A" => 1}, total = Spot(x = 2, y = 1)), {"B" => Equation(terms = {"A" => 1, "B" => 1}, total = Spot(x = 0, y = 0)), "C" => Equation(terms = {"C" => 1}, total = Spot(x = 5, y = 5))}) => {"B" => Equation(terms = {"B" => 1}, total = Spot(x = -2, y = -1)), "C" => Equation(terms = {"C" => 1}, total = Spot(x = 5, y = 5))}
+
+fn wholeSpot(name: String, times: Int, total: Spot) -> Result<Spot, String>
+    ? "The location in times * location = total; after simplest, only times of 1 or -1 gives whole coordinates."
+    match magnitude(times) == 1
+        true -> Result.Ok(Spot(x = times * total.x, y = times * total.y))
+        false -> Result.Err("{name} is not on whole coordinates")
+
+verify wholeSpot
+    wholeSpot("A", 1, Spot(x = 1, y = 2)) => Result.Ok(Spot(x = 1, y = 2))
+
+fn located(name: String, pivots: Map<String, Equation>) -> Result<Spot, String>
+    ? "Where a location is, if its pivot equation mentions nothing else."
+    match Map.get(pivots, name)
+        Option.None -> Result.Err("nothing says where {name} is")
+        Option.Some(eq) -> match Map.len(eq.terms) == 1
+            true -> wholeSpot(name, coefficient(eq, name), eq.total)
+            false -> Result.Err("nothing says where {name} is")
 
 verify located
-    located("A", {"A" => Rule.At(Spot(x = 1, y = 2))}) => Result.Ok(Spot(x = 1, y = 2))
+    located("A", {"A" => Equation(terms = {"A" => -1}, total = Spot(x = 2, y = 3))}) => Result.Ok(Spot(x = -2, y = -3))
     located("A", {}) => Result.Err("nothing says where A is")
-    located("A", {"A" => Rule.From(Spot(x = 1, y = 0), "B"), "B" => Rule.Between("A", "C"), "C" => Rule.At(Spot(x = 0, y = 0))}) => Result.Err("A depends on itself")
-
-fn settle(stack: List<String>, rules: Map<String, Rule>, known: Map<String, Spot>, pending: Map<String, Unit>) -> Result<Map<String, Spot>, String>
-    ? "Works out the location on top of the stack once everything it needs is known, otherwise pushes the first thing it still needs; the stack is always one path of dependencies."
-    match stack
-        [] -> Result.Ok(known)
-        [name, ..rest] -> match Map.get(rules, name)
-            Option.None -> Result.Err("nothing says where {name} is")
-            Option.Some(how) -> match missing(needs(how), known, [])
-                [] -> settle(rest, rules, Map.set(known, name, where(how, known)?), pending)
-                [next, .._] -> settle(List.prepend(next, stack), rules, known, pushed(next, pending)?)
-
-verify settle
-    settle([], {}, {}, {}) => Result.Ok({})
-    settle(["B"], {"A" => Rule.At(Spot(x = 4, y = 6)), "B" => Rule.Between("A", "A")}, {}, {"B" => Unit}) => Result.Ok({"A" => Spot(x = 4, y = 6), "B" => Spot(x = 4, y = 6)})
-
-fn needs(how: Rule) -> List<String>
-    ? "The locations an instruction refers to."
-    match how
-        Rule.At(_) -> []
-        Rule.From(_, origin) -> [origin]
-        Rule.Between(first, second) -> [first, second]
-
-verify needs
-    needs(Rule.At(Spot(x = 0, y = 0))) => []
-    needs(Rule.From(Spot(x = 0, y = 0), "A")) => ["A"]
-    needs(Rule.Between("A", "B")) => ["A", "B"]
-
-fn missing(names: List<String>, known: Map<String, Spot>, done: List<String>) -> List<String>
-    ? "The names whose locations are not known yet, once each."
-    match names
-        [] -> List.reverse(done)
-        [name, ..rest] -> match Bool.or(Map.has(known, name), List.contains(done, name))
-            true -> missing(rest, known, done)
-            false -> missing(rest, known, List.prepend(name, done))
-
-verify missing
-    missing([], {}, []) => []
-    missing(["A", "B", "B"], {"A" => Spot(x = 0, y = 0)}, []) => ["B"]
-
-fn pushed(name: String, pending: Map<String, Unit>) -> Result<Map<String, Unit>, String>
-    ? "Marks a location as started. Finished ones are known and never asked for again, so one already started is still on the path: it needs itself."
-    match Map.has(pending, name)
-        true -> Result.Err("{name} depends on itself")
-        false -> Result.Ok(Map.set(pending, name, Unit))
-
-verify pushed
-    pushed("A", {"C" => Unit}) => Result.Ok({"A" => Unit, "C" => Unit})
-    pushed("A", {"A" => Unit}) => Result.Err("A depends on itself")
-
-fn where(how: Rule, known: Map<String, Spot>) -> Result<Spot, String>
-    ? "A location from its instruction, once the locations it refers to are known."
-    match how
-        Rule.At(at) -> Result.Ok(at)
-        Rule.From(step, origin) -> Result.Ok(moved(knownSpot(known, origin)?, step))
-        Rule.Between(first, second) -> halfway(knownSpot(known, first)?, knownSpot(known, second)?)
-
-verify where
-    where(Rule.At(Spot(x = 1, y = 2)), {}) => Result.Ok(Spot(x = 1, y = 2))
-    where(Rule.From(Spot(x = 17, y = -161), "A"), {"A" => Spot(x = 10606, y = 13707)}) => Result.Ok(Spot(x = 10623, y = 13546))
-    where(Rule.Between("E", "B"), {"E" => Spot(x = 10379, y = 13888), "B" => Spot(x = 10623, y = 13546)}) => Result.Ok(Spot(x = 10501, y = 13717))
-    where(Rule.From(Spot(x = 0, y = 0), "Z"), {}) => Result.Err("lost track of Z")
-
-fn knownSpot(known: Map<String, Spot>, name: String) -> Result<Spot, String>
-    ? "A location already worked out."
-    match Map.get(known, name)
-        Option.Some(at) -> Result.Ok(at)
-        Option.None -> Result.Err("lost track of {name}")
-
-verify knownSpot
-    knownSpot({"A" => Spot(x = 1, y = 1)}, "A") => Result.Ok(Spot(x = 1, y = 1))
-    knownSpot({}, "A") => Result.Err("lost track of A")
-
-fn moved(at: Spot, step: Spot) -> Spot
-    ? "A location moved by a step."
-    Spot(x = at.x + step.x, y = at.y + step.y)
-
-verify moved
-    moved(Spot(x = 123, y = 456), Spot(x = -2, y = 8)) => Spot(x = 121, y = 464)
-
-verify moved law stepsAddUp
-    given x: Int = [-5, 0, 7]
-    given a: Int = [-3, 0, 2]
-    given b: Int = [-1, 4]
-    moved(moved(Spot(x = x, y = x), Spot(x = a, y = b)), Spot(x = b, y = a)) => moved(Spot(x = x, y = x), Spot(x = a + b, y = b + a))
-
-fn halfway(first: Spot, second: Spot) -> Result<Spot, String>
-    ? "The point exactly halfway between two locations; it has to land on whole coordinates."
-    sumX = first.x + second.x
-    sumY = first.y + second.y
-    match Bool.and(Int.mod(sumX, 2) == 0, Int.mod(sumY, 2) == 0)
-        true -> Result.Ok(Spot(x = Int.div(sumX, 2), y = Int.div(sumY, 2)))
-        false -> Result.Err("no whole point halfway between {first.x},{first.y} and {second.x},{second.y}")
-
-verify halfway
-    halfway(Spot(x = 123, y = 456), Spot(x = 121, y = 464)) => Result.Ok(Spot(x = 122, y = 460))
-    halfway(Spot(x = -3, y = 0), Spot(x = 1, y = 0)) => Result.Ok(Spot(x = -1, y = 0))
-    halfway(Spot(x = 0, y = 0), Spot(x = 1, y = 0)) => Result.Err("no whole point halfway between 0,0 and 1,0")
-    halfway(Spot(x = 0, y = 0), Spot(x = 0, y = 3)) => Result.Err("no whole point halfway between 0,0 and 0,3")
-
-verify halfway law isSymmetric
-    given a: Int = [-7, -2, 0, 3, 8]
-    given b: Int = [-4, 0, 5, 6]
-    when Int.mod(a + b, 2) == 0
-    halfway(Spot(x = a, y = b), Spot(x = b, y = a)) => halfway(Spot(x = b, y = a), Spot(x = a, y = b))
-
-verify halfway law ofAPointAndItselfIsThePoint
-    given a: Int = [-7, -2, 0, 3, 8]
-    given b: Int = [-4, 0, 5, 6]
-    halfway(Spot(x = a, y = b), Spot(x = a, y = b)) => Result.Ok(Spot(x = a, y = b))
-
-verify halfway law isTheSameDistanceFromBoth
-    given a: Int = [-8, -2, 0, 4]
-    given b: Int = [-6, 0, 2, 10]
-    given c: Int = [-4, 0, 6]
-    halfway(Spot(x = a, y = c), Spot(x = b, y = a)) => Result.Ok(moved(Spot(x = a, y = c), Spot(x = Int.div(b - a, 2), y = Int.div(a - c, 2))))
+    located("A", {"A" => Equation(terms = {"A" => 1, "B" => 1}, total = Spot(x = 0, y = 0))}) => Result.Err("nothing says where A is")
+    located("A", {"A" => Equation(terms = {"A" => 2}, total = Spot(x = 1, y = 0))}) => Result.Err("A is not on whole coordinates")
 
 fn solve(text: String) -> Result<Spot, String>
     ? "Where the SHOVEL is."
-    located("SHOVEL", instructions(String.split(text, "\n"), {})?)
+    located("SHOVEL", everything(text)?)
+
+fn barrel(text: String) -> Result<Spot, String>
+    ? "Where the X is, under which the barrel is buried."
+    located("X", everything(text)?)
+
+verify barrel
+    barrel(exampleWith("")) => Result.Err("nothing says where X is")
+    barrel("X is between P and Q\nR is +1,+1 from P\nR is at 5,5\nQ is -2,-6 from W\nW is at 8,-2") => Result.Ok(Spot(x = 5, y = -2))
+
+verify barrel law workingBackFromAStep
+    given dx: Int = [-3, 0, 2]
+    given dy: Int = [-1, 0, 5]
+    barrel("P is at 7,-7\nP is {signed(dx)},{signed(dy)} from Q\nX is +0,+0 from Q") => Result.Ok(Spot(x = 7 - dx, y = -7 - dy))
+
+verify barrel law workingBackFromAMidpoint
+    given a: Int = [-3, 0, 2]
+    given b: Int = [-1, 0, 5]
+    given order: String = ["E and F", "F and E"]
+    barrel("M is at {a},{b}\nE is at 2,-4\nM is between {order}\nX is between F and F") => Result.Ok(Spot(x = 2 * a - 2, y = 2 * b + 4))
+
+verify barrel law workingBackAlongAChain
+    given length: Int = 0..10
+    given dx: Int = [-3, 2]
+    given dy: Int = [-1, 0, 4]
+    barrel("{chain(length, 1, dx, dy, [])}\nL{length} is at 100,200\nX is +0,+0 from L0") => Result.Ok(Spot(x = 100 - length * dx, y = 200 - length * dy))
+
+fn everything(text: String) -> Result<Map<String, Equation>, String>
+    ? "The instructions solved as far as they go: one pivot equation per location they tie down."
+    pinned(clues(String.split(text, "\n"), [])?, {})
+
+verify everything
+    everything("") => Result.Ok({})
+    everything("A is at 1,1\nA is at 1,2") => Result.Err("the instructions contradict each other")
 
 verify solve
     solve("A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n") => Result.Ok(Spot(x = 10185, y = 13797))
     solve("") => Result.Err("nothing says where SHOVEL is")
-    solve("SHOVEL is between A and B\nA is at 0,0\nB is +0,+0 from C\nC is +0,+0 from B") => Result.Err("B depends on itself")
+    solve("SHOVEL is between B and C\nB is at 0,0\nC is at 1,0") => Result.Err("SHOVEL is not on whole coordinates")
+    solve("SHOVEL is at 0,0\nA is between B and C\nB is at 0,0\nC is at 1,0") => Result.Ok(Spot(x = 0, y = 0))
+    solve("SHOVEL is between A and B\nA is at 0,0\nB is +0,+0 from C\nC is +0,+0 from B") => Result.Err("nothing says where SHOVEL is")
     solve("SHOVEL is between A and B\nA is +2,+2 from B\nB is at 0,0") => Result.Ok(Spot(x = 1, y = 1))
     solve("SHOVEL is at 1,x") => Result.Err("not a number: 'x'")
 
@@ -259,14 +378,14 @@ verify solve law lineOrderDoesNotMatter
     solve(String.join(List.reverse(String.split(exampleWith(extra), "\n")), "\n")) => solve(exampleWith(extra))
 
 verify solve law unrelatedInstructionsChangeNothing
-    given extra: String = ["", "Q is between P and P\nP is +1,+1 from Q", "X is +5,+5 from NOWHERE", "Y is between A and E"]
+    given extra: String = ["", "Q is between P and R\nP is +1,+1 from Q", "X is +5,+5 from NOWHERE", "Y is between A and C", "B is +17,-161 from A\nD is between B and E"]
     solve(exampleWith(extra)) => Result.Ok(Spot(x = 10185, y = 13797))
 
 verify solve law followsAChainOfStepsToTheEnd
     given length: Int = 0..12
     given dx: Int = [-3, 0, 2]
     given dy: Int = [-1, 5]
-    solve(chain(length, 1, dx, dy, ["L0 is at 100,200"])) => Result.Ok(Spot(x = 100 + length * dx, y = 200 + length * dy))
+    solve("{chain(length, 1, dx, dy, ["L0 is at 100,200"])}\nSHOVEL is +0,+0 from L{length}") => Result.Ok(Spot(x = 100 + length * dx, y = 200 + length * dy))
 
 verify solve law goingThereAndBackIsStayingPut
     given dx: Int = [-3, 0, 2]
@@ -277,9 +396,29 @@ verify solve law sharedLocationsAreNotLoops
     given length: Int = 0..6
     solve("{chain(length, 1, 2, -2, ["L0 is at 0,0"])}\nSHOVEL is between L0 and L{length}") => Result.Ok(Spot(x = length, y = 0 - length))
 
-verify solve law aLoopIsCaught
+verify solve law aLoopAloneFixesNothing
     given length: Int = 1..6
-    solve("{chain(length, 1, 1, 1, [])}\nL0 is between L{length} and L{length}") => Result.Err("L{length} depends on itself")
+    solve("{chain(length, 1, 0, 0, [])}\nL0 is between L{length} and L{length}\nSHOVEL is +0,+0 from L{length}") => Result.Err("nothing says where SHOVEL is")
+
+verify solve law aLoopThatDoesNotCloseIsAContradiction
+    given length: Int = 1..6
+    given dx: Int = [-1, 2]
+    solve("{chain(length, 1, dx, 0, [])}\nL0 is between L{length} and L{length}") => Result.Err("the instructions contradict each other")
+
+verify barrel law twoUnknownsTiedTogether
+    given a: Int = [-4, 0, 6]
+    given b: Int = [-2, 2]
+    barrel("X is between P and Q\nX is +1,+1 from P\nQ is between P and W\nW is at {a},{b}") => Result.Ok(Spot(x = a - 3, y = b - 3))
+
+verify solve law twoDescriptionsMustAgree
+    given x: Int = [-1, 0, 1]
+    given y: Int = [-1, 0, 1]
+    when Bool.or(x != 0, y != 0)
+    solve("{exampleWith("")}C is {signed(x - 91)},{signed(y + 60)} from D") => Result.Err("the instructions contradict each other")
+
+verify solve law aRepeatThatAgreesChangesNothing
+    given repeat: String = ["C is -91,+60 from D", "D is between B and E", "A is at 10606,13707"]
+    solve("{exampleWith("")}{repeat}") => Result.Ok(Spot(x = 10185, y = 13797))
 
 fn exampleWith(extra: String) -> String
     ? "Spec helper: the puzzle's example with extra instructions after it."
@@ -289,14 +428,14 @@ verify exampleWith
     String.len(exampleWith("")) => 165
 
 fn chain(length: Int, index: Int, dx: Int, dy: Int, done: List<String>) -> String
-    ? "Spec helper: locations L1 to L(length), each a step on from the one before, and the SHOVEL on the last."
+    ? "Spec helper: locations L1 to L(length), each a step on from the one before."
     match index > length
-        true -> String.join(List.reverse(List.prepend("SHOVEL is +0,+0 from L{length}", done)), "\n")
+        true -> String.join(List.reverse(done), "\n")
         false -> chain(length, index + 1, dx, dy, List.prepend("L{index} is {signed(dx)},{signed(dy)} from L{index - 1}", done))
 
 verify chain
-    chain(0, 1, 1, 1, ["L0 is at 0,0"]) => "L0 is at 0,0\nSHOVEL is +0,+0 from L0"
-    chain(1, 1, 1, -2, ["L0 is at 0,0"]) => "L0 is at 0,0\nL1 is +1,-2 from L0\nSHOVEL is +0,+0 from L1"
+    chain(0, 1, 1, 1, ["L0 is at 0,0"]) => "L0 is at 0,0"
+    chain(1, 1, 1, -2, ["L0 is at 0,0"]) => "L0 is at 0,0\nL1 is +1,-2 from L0"
 
 fn signed(value: Int) -> String
     ? "Spec helper: a step as the manual writes it, always with a sign."
@@ -319,7 +458,18 @@ verify inputPath
     inputPath(["example.txt"]) => "example.txt"
 
 fn main() -> Result<Unit, String>
-    ? "Reads the instructions and prints where the shovel is."
+    ? "Reads the instructions and prints where the shovel and the X are."
     ! [Args.get, Console.print, Disk.readText]
-    at = solve(Disk.readText(inputPath(Args.get()))?)?
-    Result.Ok(Console.print("Part 1: {at.x},{at.y}"))
+    text = Disk.readText(inputPath(Args.get()))?
+    Console.print("Part 1: {shown(solve(text))}")
+    Result.Ok(Console.print("Part 2: {shown(barrel(text))}"))
+
+fn shown(at: Result<Spot, String>) -> String
+    ? "Coordinates as x,y, or why there are none."
+    match at
+        Result.Ok(place) -> "{place.x},{place.y}"
+        Result.Err(why) -> why
+
+verify shown
+    shown(Result.Ok(Spot(x = 1, y = -2))) => "1,-2"
+    shown(Result.Err("nothing says where X is")) => "nothing says where X is"
