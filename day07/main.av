@@ -1,0 +1,325 @@
+module Day07
+    intent =
+        "Advent of Code 2026, day 7: Lava Flows."
+        "Follows location instructions, some fixed, some relative to another location and some halfway between two, to find the SHOVEL."
+    exposes [parseLine, instructions, located, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+decision ResolveOnDemandWithAStack
+    date = "2026-12-07"
+    reason =
+        "Most instructions have nothing to do with the shovel, and some of them point at locations nobody describes, so working out every location up front could fail for no reason."
+        "Only the locations the shovel needs are worked out, starting from the shovel and going down to the fixed ones."
+        "An explicit stack instead of recursion keeps that a loop however long the chain gets, and the set of locations on the stack catches one that needs itself."
+    chosen = "StackOfLocationsInProgress"
+    rejected = ["ResolveEveryLocation", "RecursiveLookup"]
+    impacts = [located]
+
+record Spot
+    x: Int
+    y: Int
+
+type Rule
+    At(Spot)
+    From(Spot, String)
+    Between(String, String)
+
+fn parseLine(line: String) -> Result<Tuple<String, Rule>, String>
+    ? "One instruction: the location it names and how to find it."
+    match String.split(line, " is ")
+        [name, how] -> Result.Ok((name, rule(how, line)?))
+        _ -> Result.Err("not an instruction: '{line}'")
+
+verify parseLine
+    parseLine("A is at 10606,13707") => Result.Ok(("A", Rule.At(Spot(x = 10606, y = 13707))))
+    parseLine("B is +17,-161 from A") => Result.Ok(("B", Rule.From(Spot(x = 17, y = -161), "A")))
+    parseLine("SHOVEL is between F and C") => Result.Ok(("SHOVEL", Rule.Between("F", "C")))
+    parseLine("") => Result.Err("not an instruction: ''")
+    parseLine("A is somewhere") => Result.Err("not an instruction: 'A is somewhere'")
+
+fn rule(how: String, line: String) -> Result<Rule, String>
+    ? "How to find a location, from the words after 'is'."
+    match String.startsWith(how, "at ")
+        true -> Result.Ok(Rule.At(spot(String.slice(how, 3, String.len(how)))?))
+        false -> match String.startsWith(how, "between ")
+            true -> between(String.split(String.slice(how, 8, String.len(how)), " and "), line)
+            false -> from(String.split(how, " from "), line)
+
+verify rule
+    rule("at 1,2", "A is at 1,2") => Result.Ok(Rule.At(Spot(x = 1, y = 2)))
+    rule("between X and Y", "A is between X and Y") => Result.Ok(Rule.Between("X", "Y"))
+    rule("between X", "A is between X") => Result.Err("not an instruction: 'A is between X'")
+    rule("+0,-0 from H", "G is +0,-0 from H") => Result.Ok(Rule.From(Spot(x = 0, y = 0), "H"))
+    rule("", "A is ") => Result.Err("not an instruction: 'A is '")
+
+fn between(names: List<String>, line: String) -> Result<Rule, String>
+    ? "The two locations of a halfway instruction."
+    match names
+        [first, second] -> Result.Ok(Rule.Between(first, second))
+        _ -> Result.Err("not an instruction: '{line}'")
+
+verify between
+    between(["X", "Y"], "Z is between X and Y") => Result.Ok(Rule.Between("X", "Y"))
+    between([], "") => Result.Err("not an instruction: ''")
+
+fn from(parts: List<String>, line: String) -> Result<Rule, String>
+    ? "The step and the location of a relative instruction."
+    match parts
+        [step, origin] -> Result.Ok(Rule.From(spot(step)?, origin))
+        _ -> Result.Err("not an instruction: '{line}'")
+
+verify from
+    from(["-91,+60", "D"], "C is -91,+60 from D") => Result.Ok(Rule.From(Spot(x = -91, y = 60), "D"))
+    from([], "") => Result.Err("not an instruction: ''")
+
+fn spot(text: String) -> Result<Spot, String>
+    ? "Coordinates written as x,y, each with an optional sign."
+    match String.split(text, ",")
+        [x, y] -> Result.Ok(Spot(x = coordinate(x)?, y = coordinate(y)?))
+        _ -> Result.Err("not coordinates: '{text}'")
+
+verify spot
+    spot("123,456") => Result.Ok(Spot(x = 123, y = 456))
+    spot("-2,+8") => Result.Ok(Spot(x = -2, y = 8))
+    spot("") => Result.Err("not coordinates: ''")
+    spot("1,x") => Result.Err("not a number: 'x'")
+
+fn coordinate(text: String) -> Result<Int, String>
+    ? "One coordinate; a leading plus sign is allowed."
+    match Int.fromString(text)
+        Result.Ok(value) -> Result.Ok(value)
+        Result.Err(_) -> Result.Err("not a number: '{text}'")
+
+verify coordinate
+    coordinate("+17") => Result.Ok(17)
+    coordinate("-161") => Result.Ok(-161)
+    coordinate("") => Result.Err("not a number: ''")
+
+fn instructions(lines: List<String>, rules: Map<String, Rule>) -> Result<Map<String, Rule>, String>
+    ? "Every instruction, by the location it names."
+    match lines
+        [] -> Result.Ok(rules)
+        [line, ..rest] -> match String.trim(line)
+            "" -> instructions(rest, rules)
+            text -> instructions(rest, withRule(rules, parseLine(text)?))
+
+verify instructions
+    instructions([], {}) => Result.Ok({})
+    instructions(["A is at 1,2", "", "B is between A and A"], {}) => Result.Ok({"A" => Rule.At(Spot(x = 1, y = 2)), "B" => Rule.Between("A", "A")})
+    instructions(["A is"], {}) => Result.Err("not an instruction: 'A is'")
+
+fn withRule(rules: Map<String, Rule>, named: Tuple<String, Rule>) -> Map<String, Rule>
+    ? "Adds one named instruction."
+    match named
+        (name, how) -> Map.set(rules, name, how)
+
+verify withRule
+    withRule({}, ("A", Rule.Between("B", "C"))) => {"A" => Rule.Between("B", "C")}
+
+fn located(name: String, rules: Map<String, Rule>) -> Result<Spot, String>
+    ? "Where a location is, working out only the locations it needs."
+    known = settle([name], rules, {}, {name => Unit})?
+    match Map.get(known, name)
+        Option.Some(at) -> Result.Ok(at)
+        Option.None -> Result.Err("lost track of {name}")
+
+verify located
+    located("A", {"A" => Rule.At(Spot(x = 1, y = 2))}) => Result.Ok(Spot(x = 1, y = 2))
+    located("A", {}) => Result.Err("nothing says where A is")
+    located("A", {"A" => Rule.From(Spot(x = 1, y = 0), "B"), "B" => Rule.Between("A", "C"), "C" => Rule.At(Spot(x = 0, y = 0))}) => Result.Err("A depends on itself")
+
+fn settle(stack: List<String>, rules: Map<String, Rule>, known: Map<String, Spot>, pending: Map<String, Unit>) -> Result<Map<String, Spot>, String>
+    ? "Works out the location on top of the stack once everything it needs is known, otherwise pushes the first thing it still needs; the stack is always one path of dependencies."
+    match stack
+        [] -> Result.Ok(known)
+        [name, ..rest] -> match Map.get(rules, name)
+            Option.None -> Result.Err("nothing says where {name} is")
+            Option.Some(how) -> match missing(needs(how), known, [])
+                [] -> settle(rest, rules, Map.set(known, name, where(how, known)?), pending)
+                [next, .._] -> settle(List.prepend(next, stack), rules, known, pushed(next, pending)?)
+
+verify settle
+    settle([], {}, {}, {}) => Result.Ok({})
+    settle(["B"], {"A" => Rule.At(Spot(x = 4, y = 6)), "B" => Rule.Between("A", "A")}, {}, {"B" => Unit}) => Result.Ok({"A" => Spot(x = 4, y = 6), "B" => Spot(x = 4, y = 6)})
+
+fn needs(how: Rule) -> List<String>
+    ? "The locations an instruction refers to."
+    match how
+        Rule.At(_) -> []
+        Rule.From(_, origin) -> [origin]
+        Rule.Between(first, second) -> [first, second]
+
+verify needs
+    needs(Rule.At(Spot(x = 0, y = 0))) => []
+    needs(Rule.From(Spot(x = 0, y = 0), "A")) => ["A"]
+    needs(Rule.Between("A", "B")) => ["A", "B"]
+
+fn missing(names: List<String>, known: Map<String, Spot>, done: List<String>) -> List<String>
+    ? "The names whose locations are not known yet, once each."
+    match names
+        [] -> List.reverse(done)
+        [name, ..rest] -> match Bool.or(Map.has(known, name), List.contains(done, name))
+            true -> missing(rest, known, done)
+            false -> missing(rest, known, List.prepend(name, done))
+
+verify missing
+    missing([], {}, []) => []
+    missing(["A", "B", "B"], {"A" => Spot(x = 0, y = 0)}, []) => ["B"]
+
+fn pushed(name: String, pending: Map<String, Unit>) -> Result<Map<String, Unit>, String>
+    ? "Marks a location as started. Finished ones are known and never asked for again, so one already started is still on the path: it needs itself."
+    match Map.has(pending, name)
+        true -> Result.Err("{name} depends on itself")
+        false -> Result.Ok(Map.set(pending, name, Unit))
+
+verify pushed
+    pushed("A", {"C" => Unit}) => Result.Ok({"A" => Unit, "C" => Unit})
+    pushed("A", {"A" => Unit}) => Result.Err("A depends on itself")
+
+fn where(how: Rule, known: Map<String, Spot>) -> Result<Spot, String>
+    ? "A location from its instruction, once the locations it refers to are known."
+    match how
+        Rule.At(at) -> Result.Ok(at)
+        Rule.From(step, origin) -> Result.Ok(moved(knownSpot(known, origin)?, step))
+        Rule.Between(first, second) -> halfway(knownSpot(known, first)?, knownSpot(known, second)?)
+
+verify where
+    where(Rule.At(Spot(x = 1, y = 2)), {}) => Result.Ok(Spot(x = 1, y = 2))
+    where(Rule.From(Spot(x = 17, y = -161), "A"), {"A" => Spot(x = 10606, y = 13707)}) => Result.Ok(Spot(x = 10623, y = 13546))
+    where(Rule.Between("E", "B"), {"E" => Spot(x = 10379, y = 13888), "B" => Spot(x = 10623, y = 13546)}) => Result.Ok(Spot(x = 10501, y = 13717))
+    where(Rule.From(Spot(x = 0, y = 0), "Z"), {}) => Result.Err("lost track of Z")
+
+fn knownSpot(known: Map<String, Spot>, name: String) -> Result<Spot, String>
+    ? "A location already worked out."
+    match Map.get(known, name)
+        Option.Some(at) -> Result.Ok(at)
+        Option.None -> Result.Err("lost track of {name}")
+
+verify knownSpot
+    knownSpot({"A" => Spot(x = 1, y = 1)}, "A") => Result.Ok(Spot(x = 1, y = 1))
+    knownSpot({}, "A") => Result.Err("lost track of A")
+
+fn moved(at: Spot, step: Spot) -> Spot
+    ? "A location moved by a step."
+    Spot(x = at.x + step.x, y = at.y + step.y)
+
+verify moved
+    moved(Spot(x = 123, y = 456), Spot(x = -2, y = 8)) => Spot(x = 121, y = 464)
+
+verify moved law stepsAddUp
+    given x: Int = [-5, 0, 7]
+    given a: Int = [-3, 0, 2]
+    given b: Int = [-1, 4]
+    moved(moved(Spot(x = x, y = x), Spot(x = a, y = b)), Spot(x = b, y = a)) => moved(Spot(x = x, y = x), Spot(x = a + b, y = b + a))
+
+fn halfway(first: Spot, second: Spot) -> Result<Spot, String>
+    ? "The point exactly halfway between two locations; it has to land on whole coordinates."
+    sumX = first.x + second.x
+    sumY = first.y + second.y
+    match Bool.and(Int.mod(sumX, 2) == 0, Int.mod(sumY, 2) == 0)
+        true -> Result.Ok(Spot(x = Int.div(sumX, 2), y = Int.div(sumY, 2)))
+        false -> Result.Err("no whole point halfway between {first.x},{first.y} and {second.x},{second.y}")
+
+verify halfway
+    halfway(Spot(x = 123, y = 456), Spot(x = 121, y = 464)) => Result.Ok(Spot(x = 122, y = 460))
+    halfway(Spot(x = -3, y = 0), Spot(x = 1, y = 0)) => Result.Ok(Spot(x = -1, y = 0))
+    halfway(Spot(x = 0, y = 0), Spot(x = 1, y = 0)) => Result.Err("no whole point halfway between 0,0 and 1,0")
+    halfway(Spot(x = 0, y = 0), Spot(x = 0, y = 3)) => Result.Err("no whole point halfway between 0,0 and 0,3")
+
+verify halfway law isSymmetric
+    given a: Int = [-7, -2, 0, 3, 8]
+    given b: Int = [-4, 0, 5, 6]
+    when Int.mod(a + b, 2) == 0
+    halfway(Spot(x = a, y = b), Spot(x = b, y = a)) => halfway(Spot(x = b, y = a), Spot(x = a, y = b))
+
+verify halfway law ofAPointAndItselfIsThePoint
+    given a: Int = [-7, -2, 0, 3, 8]
+    given b: Int = [-4, 0, 5, 6]
+    halfway(Spot(x = a, y = b), Spot(x = a, y = b)) => Result.Ok(Spot(x = a, y = b))
+
+verify halfway law isTheSameDistanceFromBoth
+    given a: Int = [-8, -2, 0, 4]
+    given b: Int = [-6, 0, 2, 10]
+    given c: Int = [-4, 0, 6]
+    halfway(Spot(x = a, y = c), Spot(x = b, y = a)) => Result.Ok(moved(Spot(x = a, y = c), Spot(x = Int.div(b - a, 2), y = Int.div(a - c, 2))))
+
+fn solve(text: String) -> Result<Spot, String>
+    ? "Where the SHOVEL is."
+    located("SHOVEL", instructions(String.split(text, "\n"), {})?)
+
+verify solve
+    solve("A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n") => Result.Ok(Spot(x = 10185, y = 13797))
+    solve("") => Result.Err("nothing says where SHOVEL is")
+    solve("SHOVEL is between A and B\nA is at 0,0\nB is +0,+0 from C\nC is +0,+0 from B") => Result.Err("B depends on itself")
+    solve("SHOVEL is between A and B\nA is +2,+2 from B\nB is at 0,0") => Result.Ok(Spot(x = 1, y = 1))
+    solve("SHOVEL is at 1,x") => Result.Err("not a number: 'x'")
+
+verify solve law lineOrderDoesNotMatter
+    given extra: String = ["", "Q is between P and P\nP is +1,+1 from Q", "Z is at 1,2\nY is between Z and A"]
+    solve(String.join(List.reverse(String.split(exampleWith(extra), "\n")), "\n")) => solve(exampleWith(extra))
+
+verify solve law unrelatedInstructionsChangeNothing
+    given extra: String = ["", "Q is between P and P\nP is +1,+1 from Q", "X is +5,+5 from NOWHERE", "Y is between A and E"]
+    solve(exampleWith(extra)) => Result.Ok(Spot(x = 10185, y = 13797))
+
+verify solve law followsAChainOfStepsToTheEnd
+    given length: Int = 0..12
+    given dx: Int = [-3, 0, 2]
+    given dy: Int = [-1, 5]
+    solve(chain(length, 1, dx, dy, ["L0 is at 100,200"])) => Result.Ok(Spot(x = 100 + length * dx, y = 200 + length * dy))
+
+verify solve law goingThereAndBackIsStayingPut
+    given dx: Int = [-3, 0, 2]
+    given dy: Int = [-1, 0, 5]
+    solve("O is at 7,-7\nP is {signed(dx)},{signed(dy)} from O\nSHOVEL is {signed(0 - dx)},{signed(0 - dy)} from P") => Result.Ok(Spot(x = 7, y = -7))
+
+verify solve law sharedLocationsAreNotLoops
+    given length: Int = 0..6
+    solve("{chain(length, 1, 2, -2, ["L0 is at 0,0"])}\nSHOVEL is between L0 and L{length}") => Result.Ok(Spot(x = length, y = 0 - length))
+
+verify solve law aLoopIsCaught
+    given length: Int = 1..6
+    solve("{chain(length, 1, 1, 1, [])}\nL0 is between L{length} and L{length}") => Result.Err("L{length} depends on itself")
+
+fn exampleWith(extra: String) -> String
+    ? "Spec helper: the puzzle's example with extra instructions after it."
+    "A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n{extra}"
+
+verify exampleWith
+    String.len(exampleWith("")) => 165
+
+fn chain(length: Int, index: Int, dx: Int, dy: Int, done: List<String>) -> String
+    ? "Spec helper: locations L1 to L(length), each a step on from the one before, and the SHOVEL on the last."
+    match index > length
+        true -> String.join(List.reverse(List.prepend("SHOVEL is +0,+0 from L{length}", done)), "\n")
+        false -> chain(length, index + 1, dx, dy, List.prepend("L{index} is {signed(dx)},{signed(dy)} from L{index - 1}", done))
+
+verify chain
+    chain(0, 1, 1, 1, ["L0 is at 0,0"]) => "L0 is at 0,0\nSHOVEL is +0,+0 from L0"
+    chain(1, 1, 1, -2, ["L0 is at 0,0"]) => "L0 is at 0,0\nL1 is +1,-2 from L0\nSHOVEL is +0,+0 from L1"
+
+fn signed(value: Int) -> String
+    ? "Spec helper: a step as the manual writes it, always with a sign."
+    match value < 0
+        true -> "{value}"
+        false -> "+{value}"
+
+verify signed
+    signed(-3) => "-3"
+    signed(0) => "+0"
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the instructions and prints where the shovel is."
+    ! [Args.get, Console.print, Disk.readText]
+    at = solve(Disk.readText(inputPath(Args.get()))?)?
+    Result.Ok(Console.print("Part 1: {at.x},{at.y}"))
