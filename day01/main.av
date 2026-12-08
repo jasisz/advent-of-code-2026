@@ -21,27 +21,37 @@ record Answer
 
 fn parseIds(lines: List<String>) -> Result<List<Int>, String>
     ? "The ID on each line, skipping blank lines; the first line that is not an ID is the error."
-    match lines
-        [] -> Result.Ok([])
-        [line, ..rest] -> parseLine(String.trim(line), rest)
+    collected(lines, [])
 
 verify parseIds
     parseIds([]) => Result.Ok([])
     parseIds(["57", " 43 ", "", "57"]) => Result.Ok([57, 43, 57])
     parseIds(["57", "crate"]) => Result.Err("not an ID: 'crate'")
 
-fn parseLine(line: String, rest: List<String>) -> Result<List<Int>, String>
-    ? "One trimmed line in front of the IDs of the rest."
+fn collected(lines: List<String>, done: List<Int>) -> Result<List<Int>, String>
+    ? "The IDs read so far, newest first, followed by the IDs on the lines left."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [line, ..rest] -> parseLine(String.trim(line), rest, done)
+
+verify collected
+    collected([], [2, 1]) => Result.Ok([1, 2])
+    collected(["3"], [2, 1]) => Result.Ok([1, 2, 3])
+    collected(["3", "x"], [1]) => Result.Err("not an ID: 'x'")
+
+fn parseLine(line: String, rest: List<String>, done: List<Int>) -> Result<List<Int>, String>
+    ? "One trimmed line, then the rest."
     match line
-        "" -> parseIds(rest)
+        "" -> collected(rest, done)
         _ -> match Int.fromString(line)
-            Result.Ok(id) -> Result.Ok(List.prepend(id, parseIds(rest)?))
+            Result.Ok(id) -> collected(rest, List.prepend(id, done))
             Result.Err(_) -> Result.Err("not an ID: '{line}'")
 
 verify parseLine
-    parseLine("", ["7"]) => Result.Ok([7])
-    parseLine("7", ["8"]) => Result.Ok([7, 8])
-    parseLine("?!", []) => Result.Err("not an ID: '?!'")
+    parseLine("", ["7"], []) => Result.Ok([7])
+    parseLine("7", ["8"], []) => Result.Ok([7, 8])
+    parseLine("9", [], [8, 7]) => Result.Ok([7, 8, 9])
+    parseLine("?!", [], [1]) => Result.Err("not an ID: '?!'")
 
 fn bump(counts: Map<Int, Int>, id: Int) -> Map<Int, Int>
     ? "One more occurrence of id."

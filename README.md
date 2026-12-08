@@ -6,7 +6,7 @@
 
 Solutions to [Advent of Code 2026](https://adventofcode.com/2026), written in [Aver](https://github.com/jasisz/aver). Aver has no `if`, no loops, no exceptions and no closures, so it is all `match` and recursion.
 
-Days 1–7 were written against **Aver 0.38.0 "Pool"**; from day 8 on the solutions run on Aver built from [`main`](https://github.com/jasisz/aver), so fixes for what the puzzles turn up are used as soon as they land. The puzzle's example is a `verify` block in the code.
+Every solution runs on **Aver built from [`main`](https://github.com/jasisz/aver)** (checked with 0.40.0-dev, `526baec`), so fixes for what the puzzles turn up are used as soon as they land. Days 1–7 were first written against 0.38.0 "Pool". The puzzle's example is a `verify` block in the code.
 
 ## Yes, an AI agent wrote these
 

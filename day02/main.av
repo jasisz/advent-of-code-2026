@@ -247,21 +247,48 @@ verify rearranged law greedyIsTheLongestOrder
 
 fn longest(left: Map<Int, Int>, at: Int) -> Int
     ? "Oracle for the laws: the longest trip over every possible order of the instructions left."
-    longestVia(Map.keys(left), left, at, 0)
+    explored([Trip(left = left, at = at, length = 0)], 0)
 
 verify longest
     longest({}, 0) => 0
     longest({0 => 1, 2 => 1}, 0) => 8
 
-fn longestVia(candidates: List<Int>, left: Map<Int, Int>, at: Int, best: Int) -> Int
-    ? "Tries each remaining color as the next instruction and keeps the best trip."
-    match candidates
-        [] -> best
-        [to, ..rest] -> longestVia(rest, left, at, Int.max(best, hop(at, to) + longest(useOne(left, to), to)))
+record Trip
+    left: Map<Int, Int>
+    at: Int
+    length: Int
 
-verify longestVia
-    longestVia([], {}, 0, 7) => 7
-    longestVia([0, 2], {0 => 1, 2 => 1}, 0, 0) => 8
+fn explored(stack: List<Trip>, best: Int) -> Int
+    ? "Depth first over partial trips, taking them off the stack one at a time."
+    match stack
+        [] -> best
+        [trip, ..rest] -> branched(trip.left, trip.at, trip.length, rest, best)
+
+verify explored
+    explored([], 7) => 7
+    explored([Trip(left = {}, at = 0, length = 9)], 7) => 9
+    explored([Trip(left = {0 => 1, 2 => 1}, at = 0, length = 0)], 0) => 8
+
+fn branched(left: Map<Int, Int>, at: Int, length: Int, rest: List<Trip>, best: Int) -> Int
+    ? "A finished trip competes for the best; an unfinished one makes way for every next instruction."
+    match Map.len(left) == 0
+        true -> explored(rest, Int.max(best, length))
+        false -> explored(extended(left, at, length, Map.keys(left), rest), best)
+
+verify branched
+    branched({}, 0, 9, [], 7) => 9
+    branched({}, 0, 5, [], 7) => 7
+    branched({1 => 1}, 0, 0, [], 0) => 1
+
+fn extended(left: Map<Int, Int>, at: Int, length: Int, colors: List<Int>, stack: List<Trip>) -> List<Trip>
+    ? "The trip taken one instruction further, once per color, on top of the stack."
+    match colors
+        [] -> stack
+        [to, ..others] -> extended(left, at, length, others, List.prepend(Trip(left = useOne(left, to), at = to, length = length + hop(at, to)), stack))
+
+verify extended
+    extended({1 => 2}, 0, 3, [1], []) => [Trip(left = {1 => 1}, at = 1, length = 4)]
+    extended({1 => 2}, 0, 3, [], []) => []
 
 fn solve(text: String) -> Result<Answer, String>
     ? "Both parts, starting at a red waypoint."
