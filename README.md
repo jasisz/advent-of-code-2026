@@ -6,7 +6,7 @@
 
 Solutions to [Advent of Code 2026](https://adventofcode.com/2026), written in [Aver](https://github.com/jasisz/aver). Aver has no `if`, no loops, no exceptions and no closures, so it is all `match` and recursion.
 
-Every solution is pinned to **Aver 0.38.0 "Pool"**, and the puzzle's example is a `verify` block in the code.
+Days 1–7 were written against **Aver 0.38.0 "Pool"**; from day 8 on the solutions run on Aver built from [`main`](https://github.com/jasisz/aver), so fixes for what the puzzles turn up are used as soon as they land. The puzzle's example is a `verify` block in the code.
 
 ## Yes, an AI agent wrote these
 
@@ -27,11 +27,12 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 5 | [Rhythmic Factory](https://adventofcode.com/2026/day/5) | ⭐⭐ | [day05/main.av](day05/main.av) |
 | 6 | [Obscured Airfield](https://adventofcode.com/2026/day/6) | ⭐⭐ | [day06/main.av](day06/main.av) |
 | 7 | [Lava Flows](https://adventofcode.com/2026/day/7) | ⭐⭐ | [day07/main.av](day07/main.av) |
+| 8 | [Word Pass](https://adventofcode.com/2026/day/8) | ⭐⭐ | [day08/main.av](day08/main.av) |
 
 ## Running
 
 ```bash
-cargo install aver-lang --version 0.38.0 --locked
+cargo install --git https://github.com/jasisz/aver --branch main --locked aver-lang
 ./run.sh 1                 # verify, then solve day01/input.txt
 ./run.sh 1 example.txt     # solve the example
 ```

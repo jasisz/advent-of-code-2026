@@ -1,0 +1,268 @@
+module Day08
+    intent =
+        "Advent of Code 2026, day 8: Word Pass."
+        "Grows a seed by copying, on step N, the N letters from the Nth one reversed to the end, and reads the password out of the grown string, then again 100000000000000 letters further on."
+    exposes [parsePass, blockStart, stepCovering, copiedFrom, letterAt, password, moved, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+decision TraceEachLetterBackToTheSeed
+    date = "2026-12-08"
+    reason =
+        "Every letter past the seed was copied by exactly one step, from a known earlier position, so it can be looked up instead of grown."
+        "Step N writes at seed length + N(N-1)/2 and reads from N-1 to 2N-2, so one lookup jumps from about N squared down to about 2N and a few jumps reach the seed."
+        "The string never has to exist: the password costs a handful of jumps per letter, however far along it starts."
+    chosen = "TraceEachLetterBackToTheSeed"
+    rejected = ["GrowTheWholeString"]
+    impacts = [copiedFrom, letterAt]
+
+record Pass
+    seed: String
+    start: Int
+    size: Int
+
+fn parsePass(text: String) -> Result<Pass, String>
+    ? "The seed, where the password starts (counting from 1) and how long it is."
+    match String.split(String.trim(text), "\n")
+        [seedLine, startLine, sizeLine] -> checked(Pass(seed = field(seedLine, "Seed")?, start = number(field(startLine, "Password start")?)?, size = number(field(sizeLine, "Password length")?)?))
+        _ -> Result.Err("expected a seed, a password start and a password length")
+
+verify parsePass
+    parsePass("Seed: abcde\nPassword start: 60\nPassword length: 8\n") => Result.Ok(Pass(seed = "abcde", start = 60, size = 8))
+    parsePass("") => Result.Err("expected a seed, a password start and a password length")
+    parsePass("Seed: abcde\nPassword start: 60") => Result.Err("expected a seed, a password start and a password length")
+    parsePass("Seed: abcde\nStart: 60\nPassword length: 8") => Result.Err("expected 'Password start: ...', got 'Start: 60'")
+    parsePass("Seed: abcde\nPassword start: sixty\nPassword length: 8") => Result.Err("not a number: 'sixty'")
+    parsePass("Seed: a\nPassword start: 1\nPassword length: 1") => Result.Err("the seed needs at least 2 letters, or step 2 reads past the end")
+    parsePass("Seed: ab\nPassword start: 0\nPassword length: 1") => Result.Err("the password starts at letter 1 or later")
+    parsePass("Seed: ab\nPassword start: 1\nPassword length: -1") => Result.Err("the password cannot be shorter than nothing")
+
+fn field(line: String, key: String) -> Result<String, String>
+    ? "The value of a 'key: value' line with the expected key."
+    match String.split(line, ": ")
+        [found, value] -> match found == key
+            true -> Result.Ok(String.trim(value))
+            false -> Result.Err("expected '{key}: ...', got '{line}'")
+        _ -> Result.Err("expected '{key}: ...', got '{line}'")
+
+verify field
+    field("Seed: abc", "Seed") => Result.Ok("abc")
+    field("Seed: abc ", "Seed") => Result.Ok("abc")
+    field("Seed abc", "Seed") => Result.Err("expected 'Seed: ...', got 'Seed abc'")
+
+fn number(text: String) -> Result<Int, String>
+    ? "A whole number."
+    match Int.fromString(text)
+        Result.Ok(value) -> Result.Ok(value)
+        Result.Err(_) -> Result.Err("not a number: '{text}'")
+
+verify number
+    number("1492") => Result.Ok(1492)
+    number("x") => Result.Err("not a number: 'x'")
+
+fn checked(pass: Pass) -> Result<Pass, String>
+    ? "Rejects the parameters the algorithm cannot follow."
+    match String.len(pass.seed) < 2
+        true -> Result.Err("the seed needs at least 2 letters, or step 2 reads past the end")
+        false -> match pass.start < 1
+            true -> Result.Err("the password starts at letter 1 or later")
+            false -> match pass.size < 0
+                true -> Result.Err("the password cannot be shorter than nothing")
+                false -> Result.Ok(pass)
+
+verify checked
+    checked(Pass(seed = "ab", start = 1, size = 0)) => Result.Ok(Pass(seed = "ab", start = 1, size = 0))
+
+fn blockStart(seedLength: Int, step: Int) -> Int
+    ? "Where, counting from 0, step N writes its letters: after the seed and the 1 + 2 + ... + (N-1) letters before."
+    seedLength + Int.div(step * (step - 1), 2)
+
+verify blockStart
+    blockStart(5, 1) => 5
+    blockStart(5, 2) => 6
+    blockStart(5, 11) => 60
+
+verify blockStart law eachStepAddsItsNumber
+    given seedLength: Int = 2..6
+    given step: Int = 1..30
+    blockStart(seedLength, step + 1) => blockStart(seedLength, step) + step
+
+fn stepCovering(seedLength: Int, position: Int) -> Int
+    ? "The step that wrote the letter at a position past the seed."
+    bisect(seedLength, position, 1, beyond(seedLength, position, 2))
+
+verify stepCovering
+    stepCovering(5, 5) => 1
+    stepCovering(5, 6) => 2
+    stepCovering(5, 7) => 2
+    stepCovering(5, 59) => 10
+    stepCovering(5, 60) => 11
+    stepCovering(5, 70) => 11
+
+verify stepCovering law startsAtOrBeforeThePosition
+    given seedLength: Int = [2, 3, 5, 8]
+    given position: Int = 8..300
+    blockStart(seedLength, stepCovering(seedLength, position)) <= position => true
+
+verify stepCovering law theNextStepStartsAfterIt
+    given seedLength: Int = [2, 3, 5, 8]
+    given position: Int = 8..300
+    position < blockStart(seedLength, stepCovering(seedLength, position) + 1) => true
+
+fn beyond(seedLength: Int, position: Int, step: Int) -> Int
+    ? "A step, found by doubling, that writes after the position."
+    match blockStart(seedLength, step) > position
+        true -> step
+        false -> beyond(seedLength, position, step * 2)
+
+verify beyond
+    beyond(5, 5, 2) => 2
+    beyond(5, 60, 2) => 16
+
+fn bisect(seedLength: Int, position: Int, low: Int, high: Int) -> Int
+    ? "Narrows low <= the covering step < high down to one step."
+    match high - low == 1
+        true -> low
+        false -> narrowed(seedLength, position, low, high, Int.div(low + high, 2))
+
+verify bisect
+    bisect(5, 60, 1, 16) => 11
+
+fn narrowed(seedLength: Int, position: Int, low: Int, high: Int, middle: Int) -> Int
+    ? "Keeps the half of low..high that still holds the covering step."
+    match blockStart(seedLength, middle) <= position
+        true -> bisect(seedLength, position, middle, high)
+        false -> bisect(seedLength, position, low, middle)
+
+verify narrowed
+    narrowed(5, 60, 8, 16, 12) => 11
+
+fn copiedFrom(seedLength: Int, position: Int) -> Int
+    ? "Where the letter at a position past the seed was copied from: step N reads N-1 to 2N-2 and writes them reversed."
+    step = stepCovering(seedLength, position)
+    2 * step - 2 - (position - blockStart(seedLength, step))
+
+verify copiedFrom
+    copiedFrom(5, 5) => 0
+    copiedFrom(5, 6) => 2
+    copiedFrom(5, 7) => 1
+    copiedFrom(5, 60) => 20
+
+verify copiedFrom law alwaysReachesFurtherBack
+    given seedLength: Int = [2, 3, 5, 8]
+    given position: Int = 8..300
+    copiedFrom(seedLength, position) < position => true
+
+fn letterAt(seed: String, position: Int) -> String
+    ? "The letter at a position, counting from 0, of the endlessly grown seed."
+    traced(seed, String.len(seed), position)
+
+fn traced(seed: String, seedLength: Int, position: Int) -> String
+    ? "Follows the copies back from a position until it lands in the seed."
+    match String.charAt(seed, position)
+        Option.Some(letter) -> letter
+        Option.None -> traced(seed, seedLength, copiedFrom(seedLength, position))
+
+verify traced
+    traced("abcde", 5, 2) => "c"
+    traced("abcde", 5, 59) => "d"
+
+verify letterAt
+    letterAt("abcde", 0) => "a"
+    letterAt("abcde", 5) => "a"
+    letterAt("abcde", 59) => "d"
+    letterAt("abcde", 70) => "c"
+
+verify letterAt law agreesWithGrowingTheString
+    given seed: String = ["ab", "xyz", "abcde", "nrjgmfpv"]
+    given position: Int = 0..230
+    Option.Some(letterAt(seed, position)) => String.charAt(grown(seed, 1, 21), position)
+
+fn grown(text: String, step: Int, last: Int) -> String
+    ? "Spec helper: the string after doing steps step..last one by one, the way the puzzle describes."
+    match step > last
+        true -> text
+        false -> grown(text + String.join(List.reverse(String.chars(String.slice(text, step - 1, 2 * step - 1))), ""), step + 1, last)
+
+verify grown
+    grown("abcde", 1, 0) => "abcde"
+    grown("abcde", 1, 4) => "abcdeacbedccaed"
+    grown("abcde", 1, 11) => "abcdeacbedccaedebcaecdebcaaccdebcdeaccdebbedeaccdeacbedeaccdceacbedeacc"
+
+fn password(pass: Pass) -> String
+    ? "The size letters from the start-th letter of the grown seed."
+    String.join(letters(pass.seed, pass.start - 1 + pass.size - 1, pass.size, []), "")
+
+verify password
+    password(Pass(seed = "abcde", start = 60, size = 8)) => "dceacbed"
+    password(Pass(seed = "abcde", start = 1, size = 5)) => "abcde"
+    password(Pass(seed = "abcde", start = 3, size = 0)) => ""
+
+verify password law readsTheGrownString
+    given seed: String = ["ab", "abcde"]
+    given start: Int = [1, 2, 7, 40]
+    given size: Int = [0, 1, 6]
+    password(Pass(seed = seed, start = start, size = size)) => String.slice(grown(seed, 1, 12), start - 1, start - 1 + size)
+
+fn letters(seed: String, position: Int, count: Int, done: List<String>) -> List<String>
+    ? "count letters ending at position, in order."
+    match count <= 0
+        true -> done
+        false -> letters(seed, position - 1, count - 1, List.prepend(letterAt(seed, position), done))
+
+verify letters
+    letters("abcde", 4, 2, []) => ["d", "e"]
+
+fn solve(text: String) -> Result<String, String>
+    ? "The password the parameters describe."
+    Result.Ok(password(parsePass(text)?))
+
+verify solve
+    solve("Seed: abcde\nPassword start: 60\nPassword length: 8") => Result.Ok("dceacbed")
+    solve("Seed: abcde") => Result.Err("expected a seed, a password start and a password length")
+
+fn moved(pass: Pass) -> Pass
+    ? "The new security protocol: the password starts 100000000000000 letters later."
+    Pass.update(pass, start = pass.start + 100000000000000)
+
+verify moved
+    moved(Pass(seed = "abcde", start = 60, size = 8)) => Pass(seed = "abcde", start = 100000000000060, size = 8)
+
+fn solveMoved(text: String) -> Result<String, String>
+    ? "The password under the new protocol."
+    Result.Ok(password(moved(parsePass(text)?)))
+
+verify solveMoved
+    solveMoved("Seed: abcde\nPassword start: 60\nPassword length: 8") => Result.Ok("edebcaac")
+    solveMoved("Seed: abcde") => Result.Err("expected a seed, a password start and a password length")
+
+verify password law farAwayLettersStillComeFromTheSeed
+    given seed: String = ["ab", "abcde", "nrjgmfpv"]
+    given start: Int = [100000000000000, 123456789012345, 999999999999999]
+    List.contains(String.chars(seed), password(Pass(seed = seed, start = start, size = 1))) => true
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the seed and parameters and prints the password, before and after the protocol change."
+    ! [Args.get, Console.print, Disk.readText]
+    text = Disk.readText(inputPath(Args.get()))?
+    Console.print("Part 1: {shown(solve(text))}")
+    Result.Ok(Console.print("Part 2: {shown(solveMoved(text))}"))
+
+fn shown(answer: Result<String, String>) -> String
+    ? "The password, or why there is none."
+    match answer
+        Result.Ok(word) -> word
+        Result.Err(why) -> why
+
+verify shown
+    shown(Result.Ok("abc")) => "abc"
+    shown(Result.Err("no")) => "no"
