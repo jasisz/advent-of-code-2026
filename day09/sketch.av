@@ -1,0 +1,86 @@
+module Sketch
+    intent =
+        "Spec helpers for day 9: a sketch mirrored or turned upside down, and whether a deduced sketch kept every tile that was drawn."
+    exposes [mirrored, flipped, agreesWhereDrawn]
+    effects []
+
+fn mirrored(text: String) -> String
+    ? "Spec helper: the sketch seen in a mirror, left and right swapped."
+    String.join(mirroredRows(String.split(text, "\n"), []), "\n")
+
+verify mirrored
+    mirrored("F-#\n|.L") => "#-7\nJ.|"
+
+fn mirroredRows(rows: List<String>, done: List<String>) -> List<String>
+    ? "Spec helper: each row read right to left with its corners turned."
+    match rows
+        [] -> List.reverse(done)
+        [row, ..rest] -> mirroredRows(rest, List.prepend(String.join(swapped(List.reverse(String.chars(row)), "F", "7", "L", "J", []), ""), done))
+
+verify mirroredRows
+    mirroredRows([], ["x"]) => ["x"]
+    mirroredRows(["F."], []) => [".7"]
+
+fn flipped(text: String) -> String
+    ? "Spec helper: the sketch upside down."
+    String.join(List.reverse(flippedRows(String.split(text, "\n"), [])), "\n")
+
+verify flipped
+    flipped("F-#\n|.L") => "|.F\nL-#"
+
+fn flippedRows(rows: List<String>, done: List<String>) -> List<String>
+    ? "Spec helper: each row with its corners turned upside down."
+    match rows
+        [] -> List.reverse(done)
+        [row, ..rest] -> flippedRows(rest, List.prepend(String.join(swapped(String.chars(row), "F", "L", "7", "J", []), ""), done))
+
+verify flippedRows
+    flippedRows([], ["x"]) => ["x"]
+    flippedRows(["F7"], []) => ["LJ"]
+
+fn swapped(chars: List<String>, a: String, b: String, c: String, d: String, done: List<String>) -> List<String>
+    ? "Spec helper: the tiles with a and b traded, and c and d traded."
+    match chars
+        [] -> List.reverse(done)
+        [char, ..rest] -> swapped(rest, a, b, c, d, List.prepend(traded(char, a, b, c, d), done))
+
+verify swapped
+    swapped([], "F", "7", "L", "J", ["x"]) => ["x"]
+    swapped(["F", "7", "L", "J", "-"], "F", "7", "L", "J", []) => ["7", "F", "J", "L", "-"]
+
+fn traded(char: String, a: String, b: String, c: String, d: String) -> String
+    ? "Spec helper: one tile with a and b traded, and c and d traded."
+    match char == a
+        true -> b
+        false -> match char == b
+            true -> a
+            false -> match char == c
+                true -> d
+                false -> match char == d
+                    true -> c
+                    false -> char
+
+verify traded
+    traded("F", "F", "7", "L", "J") => "7"
+    traded("7", "F", "7", "L", "J") => "F"
+    traded("L", "F", "7", "L", "J") => "J"
+    traded("J", "F", "7", "L", "J") => "L"
+    traded("|", "F", "7", "L", "J") => "|"
+
+fn agreesWhereDrawn(before: List<String>, after: List<String>) -> Bool
+    ? "Spec helper: every tile that was not damaged is drawn the same afterwards."
+    match before
+        [] -> match after
+            [] -> true
+            _ -> false
+        [was, ..rest] -> match after
+            [] -> false
+            [now, ..later] -> match Bool.or(was == ".", was == now)
+                true -> agreesWhereDrawn(rest, later)
+                false -> false
+
+verify agreesWhereDrawn
+    agreesWhereDrawn(["F", "."], ["F", "7"]) => true
+    agreesWhereDrawn(["F", "."], ["7", "7"]) => false
+    agreesWhereDrawn(["F"], []) => false
+    agreesWhereDrawn([], ["F"]) => false
