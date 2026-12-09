@@ -1,0 +1,321 @@
+module Loop
+    intent =
+        "Day 9, part 2: finishes the board so every trace lies on one closed loop."
+        "No shape may close a loop early, and if that still leaves a trace open, its shapes are tried in turn."
+    exposes [repaired]
+    depends [Traces]
+    effects []
+
+decision RuleOutLoopsThatCloseTooEarly
+    date = "2026-12-09"
+    reason =
+        "After the links are settled, some two thousand traces are still open, in small patches where either of two ways around fits the neighbours."
+        "The links that are already certain make chains. A shape that joins two tiles of one chain closes a loop, and on a board that must be one loop that is only allowed for the very last link."
+        "Ruling those shapes out and settling the links again repeats until nothing changes. If traces are still open then, the first one is guessed shape by shape and a guess that leads nowhere is undone."
+    chosen = "RuleOutLoopsThatCloseTooEarly"
+    rejected = ["GuessEveryOpenTrace", "CountLoopsOnlyAtTheEnd"]
+    impacts = [searched, closesEarly, finished]
+
+record Lead
+    board: Board
+    queue: List<Tuple<Int, Int>>
+
+type Outcome
+    Done(Board)
+    Failed(String)
+    Narrowed(Lead)
+    Split(List<Lead>)
+
+fn repaired(board: Board) -> Result<Board, String>
+    ? "The board with every trace's shape fixed so that all of them form one closed loop."
+    searched([Lead(board = board, queue = Map.keys(board.options))], "nothing to repair")
+
+verify repaired
+    repaired(Traces.parseBoard("...\n.#.\n...")?) => Result.Ok(Traces.parseBoard("F-7\n|#|\nL-J")?)
+    repaired(Traces.parseBoard("....\n....")?) => Result.Ok(Traces.parseBoard("F--7\nL--J")?)
+    repaired(Traces.parseBoard("F7F7\nLJLJ")?) => Result.Err("the traces form more than one loop")
+    repaired(Traces.parseBoard("..\n.#")?) => Result.Err("no shape fits at row 1, column 2")
+
+fn searched(leads: List<Lead>, why: String) -> Result<Board, String>
+    ? "Follows the newest lead; a lead that fails is dropped and the one before it taken up, so a wrong guess is undone."
+    match leads
+        [] -> Result.Err(why)
+        [lead, ..rest] -> match followed(lead)
+            Outcome.Done(board) -> Result.Ok(board)
+            Outcome.Failed(reason) -> searched(rest, reason)
+            Outcome.Narrowed(next) -> searched(List.prepend(next, rest), why)
+            Outcome.Split(tries) -> searched(List.concat(tries, rest), why)
+
+verify searched
+    searched([], "none") => Result.Err("none")
+    searched([Lead(board = Traces.parseBoard(".#")?, queue = [(0, 0)]), Lead(board = Traces.parseBoard("..\n..")?, queue = [(0, 0)])], "none") => Result.Ok(Traces.parseBoard("F7\nLJ")?)
+    searched([Lead(board = Traces.parseBoard(".#")?, queue = [(0, 0)])], "none") => Result.Err("no shape fits at row 1, column 1")
+    searched([Lead(board = Traces.parseBoard("..\n..")?, queue = [(0, 0)])], "none") => Result.Ok(Traces.parseBoard("F7\nLJ")?)
+
+fn followed(lead: Lead) -> Outcome
+    ? "One step of a lead: settle the queued tiles, then look for loops that close too early."
+    match Traces.narrowed(lead.board.options, lead.queue)
+        Result.Err(why) -> Outcome.Failed(why)
+        Result.Ok(options) -> examined(Board.update(lead.board, options = options))
+
+verify followed
+    followed(Lead(board = Traces.parseBoard(".#")?, queue = [(0, 0)])) => Outcome.Failed("no shape fits at row 1, column 1")
+
+fn examined(board: Board) -> Outcome
+    ? "Rules out shapes that close a loop early; with none to rule out the board is finished or a trace is guessed."
+    chainOf = chains(board.options)
+    entries = Map.entries(board.options)
+    match ruledOut(entries, chainOf, certainCount(Map.values(board.options), 0), Map.len(board.options), [])
+        Result.Err(why) -> Outcome.Failed(why)
+        Result.Ok([]) -> finished(board, chainOf, entries)
+        Result.Ok(cuts) -> Outcome.Narrowed(Lead(board = Board.update(board, options = withCuts(board.options, cuts)), queue = touched(cuts, [])))
+
+verify examined
+    examined(Traces.parseBoard("F-7\n|#|\nL-J")?) => Outcome.Done(Traces.parseBoard("F-7\n|#|\nL-J")?)
+    examined(Traces.parseBoard("F7F7\nLJLJ")?) => Outcome.Failed("the traces form more than one loop")
+
+fn finished(board: Board, chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, entries: List<Tuple<Tuple<Int, Int>, List<Shape>>>) -> Outcome
+    ? "A board with every shape fixed is done if it is one loop; otherwise the first open trace is guessed, one lead per shape."
+    match entries
+        [] -> match oneLoop(Map.values(chainOf))
+            true -> Outcome.Done(board)
+            false -> Outcome.Failed("the traces form more than one loop")
+        [(spot, shapes), ..rest] -> match shapes
+            [_, _, .._] -> Outcome.Split(guesses(board.height, board.width, board.options, spot, shapes, []))
+            _ -> finished(board, chainOf, rest)
+
+verify finished
+    finished(Traces.parseBoard("F7F7\nLJLJ")?, chains(Traces.parseBoard("F7F7\nLJLJ")?.options), []) => Outcome.Failed("the traces form more than one loop")
+    finished(Traces.parseBoard("F7\nLJ")?, chains(Traces.parseBoard("F7\nLJ")?.options), Map.entries(Traces.parseBoard("F7\nLJ")?.options)) => Outcome.Done(Traces.parseBoard("F7\nLJ")?)
+    finished(Traces.parseBoard("..")?, {}, [((0, 0), [Shape.Vertical, Shape.Horizontal])]) => Outcome.Split(guesses(1, 2, Traces.parseBoard("..")?.options, (0, 0), [Shape.Vertical, Shape.Horizontal], []))
+
+fn guesses(height: Int, width: Int, options: Map<Tuple<Int, Int>, List<Shape>>, spot: Tuple<Int, Int>, shapes: List<Shape>, done: List<Lead>) -> List<Lead>
+    ? "One lead for each shape an open trace could take, in order; each needs its own copy of the board."
+    match shapes
+        [] -> List.reverse(done)
+        [shape, ..rest] -> guesses(height, width, options, spot, rest, List.prepend(Lead(board = Board(height = height, width = width, options = Map.set(options, spot, [shape])), queue = Traces.neighbours(spot)), done))
+
+verify guesses
+    guesses(1, 2, {(0, 0) => [Shape.Vertical, Shape.Horizontal]}, (0, 0), [Shape.Vertical, Shape.Horizontal], []) => [Lead(board = Board(height = 1, width = 2, options = {(0, 0) => [Shape.Vertical]}), queue = Traces.neighbours((0, 0))), Lead(board = Board(height = 1, width = 2, options = {(0, 0) => [Shape.Horizontal]}), queue = Traces.neighbours((0, 0)))]
+    guesses(1, 1, {}, (0, 0), [], []) => []
+
+// ---- Chains of certain links ------------------------------------------------
+
+fn chains(options: Map<Tuple<Int, Int>, List<Shape>>) -> Map<Tuple<Int, Int>, Tuple<Int, Int>>
+    ? "For every trace of a settled board, one tile of the chain of certain links it lies on, the same for the whole chain."
+    labelled(Map.keys(options), options, {})
+
+verify chains
+    chains({}) => {}
+    chains(Traces.parseBoard("-#-")?.options) => {(0, 0) => (0, 0), (0, 2) => (0, 2)}
+    chains(Traces.parseBoard("F7\n||\n..")?.options) => {(0, 0) => (0, 0), (0, 1) => (0, 0), (1, 0) => (0, 0), (1, 1) => (0, 0), (2, 0) => (0, 0), (2, 1) => (0, 0)}
+    Map.len(chains(Traces.parseBoard("F7\nLJ")?.options)) => 4
+
+verify chains law aClosedLoopIsOneChain
+    given text: String = ["F7\nLJ", "F-7\n|#|\nL-J", "F--7\nL--J", "F7F7\n|LJ|\nL--J"]
+    oneLoop(Map.values(chains(Traces.parseBoard(text)?.options))) => true
+
+fn labelled(spots: List<Tuple<Int, Int>>, options: Map<Tuple<Int, Int>, List<Shape>>, labels: Map<Tuple<Int, Int>, Tuple<Int, Int>>) -> Map<Tuple<Int, Int>, Tuple<Int, Int>>
+    ? "Labels every chain that starts from a tile not labelled yet."
+    match spots
+        [] -> labels
+        [spot, ..rest] -> match Map.has(labels, spot)
+            true -> labelled(rest, options, labels)
+            false -> labelled(rest, options, flooded([spot], spot, options, labels))
+
+verify labelled
+    labelled([(0, 0)], {(0, 0) => [Shape.Vertical]}, {(0, 0) => (9, 9)}) => {(0, 0) => (9, 9)}
+    labelled([], {}, {(0, 0) => (9, 9)}) => {(0, 0) => (9, 9)}
+
+fn flooded(stack: List<Tuple<Int, Int>>, label: Tuple<Int, Int>, options: Map<Tuple<Int, Int>, List<Shape>>, labels: Map<Tuple<Int, Int>, Tuple<Int, Int>>) -> Map<Tuple<Int, Int>, Tuple<Int, Int>>
+    ? "Gives one label to every tile reachable over certain links."
+    match stack
+        [] -> labels
+        [spot, ..rest] -> match Map.has(labels, spot)
+            true -> flooded(rest, label, options, labels)
+            false -> match Map.get(options, spot)
+                Option.None -> flooded(rest, label, options, labels)
+                Option.Some(shapes) -> flooded(List.concat(linkedFrom(spot, certainSides(shapes), []), rest), label, options, Map.set(labels, spot, label))
+
+verify flooded
+    flooded([], (0, 0), {}, {}) => {}
+    flooded([(0, 0)], (0, 0), {(0, 0) => [Shape.Horizontal], (0, 1) => [Shape.Horizontal]}, {}) => {(0, 0) => (0, 0), (0, 1) => (0, 0)}
+
+fn linkedFrom(spot: Tuple<Int, Int>, sides: List<Side>, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "The tiles across the given sides."
+    match sides
+        [] -> done
+        [side, ..rest] -> linkedFrom(spot, rest, List.prepend(Traces.step(spot, side), done))
+
+verify linkedFrom
+    linkedFrom((1, 1), [Side.North, Side.West], []) => [(1, 0), (0, 1)]
+    linkedFrom((1, 1), [], [(5, 5)]) => [(5, 5)]
+
+fn certainSides(shapes: List<Shape>) -> List<Side>
+    ? "The sides every remaining shape of a trace links to."
+    certainOf(shapes, [Side.North, Side.East, Side.South, Side.West], [])
+
+verify certainSides
+    certainSides([Shape.Vertical]) => [Side.South, Side.North]
+    certainSides([Shape.Vertical, Shape.SouthEast]) => [Side.South]
+    certainSides(Traces.allShapes()) => []
+
+fn certainOf(shapes: List<Shape>, sides: List<Side>, done: List<Side>) -> List<Side>
+    ? "Keeps the sides that no remaining shape leaves open."
+    match sides
+        [] -> done
+        [side, ..rest] -> match Traces.anyWith(shapes, side, false)
+            true -> certainOf(shapes, rest, done)
+            false -> certainOf(shapes, rest, List.prepend(side, done))
+
+verify certainOf
+    certainOf([Shape.Horizontal], [], [Side.North]) => [Side.North]
+    certainOf([Shape.Horizontal], [Side.East, Side.North], []) => [Side.East]
+
+fn certainCount(all: List<List<Shape>>, total: Int) -> Int
+    ? "How many certain link ends there are, two for every certain link."
+    match all
+        [] -> total
+        [shapes, ..rest] -> certainCount(rest, total + List.len(certainSides(shapes)))
+
+verify certainCount
+    certainCount([[Shape.Vertical], Traces.allShapes(), [Shape.Vertical, Shape.SouthEast]], 0) => 3
+    certainCount([], 4) => 4
+
+fn oneLoop(labels: List<Tuple<Int, Int>>) -> Bool
+    ? "Whether every tile carries the same chain label."
+    match labels
+        [] -> true
+        [first, ..rest] -> allAre(rest, first)
+
+verify oneLoop
+    oneLoop([]) => true
+    oneLoop([(0, 0), (0, 0)]) => true
+    oneLoop([(0, 0), (0, 1)]) => false
+
+fn allAre(labels: List<Tuple<Int, Int>>, label: Tuple<Int, Int>) -> Bool
+    ? "Whether all labels are this one."
+    match labels
+        [] -> true
+        [first, ..rest] -> match first == label
+            true -> allAre(rest, label)
+            false -> false
+
+verify allAre
+    allAre([(1, 1)], (1, 1)) => true
+    allAre([], (1, 1)) => true
+
+// ---- Loops that close too early ---------------------------------------------
+
+fn ruledOut(entries: List<Tuple<Tuple<Int, Int>, List<Shape>>>, chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, ends: Int, total: Int, done: List<Tuple<Tuple<Int, Int>, List<Shape>>>) -> Result<List<Tuple<Tuple<Int, Int>, List<Shape>>>, String>
+    ? "Every open trace that loses a shape for closing a loop early, with the shapes it keeps."
+    match entries
+        [] -> Result.Ok(done)
+        [(spot, shapes), ..rest] -> ruledOut(rest, chainOf, ends, total, cutOne(spot, shapes, safe(shapes, spot, certainSides(shapes), chainOf, ends, total, []), done)?)
+
+verify ruledOut
+    ruledOut([], {}, 0, 0, []) => Result.Ok([])
+    ruledOut([((0, 1), [Shape.Horizontal, Shape.Vertical])], {(0, 0) => (0, 0), (0, 2) => (0, 0), (-1, 1) => (5, 5), (1, 1) => (5, 5)}, 2, 9, []) => Result.Err("every shape at row 1, column 2 closes a loop too early")
+    ruledOut([((0, 1), [Shape.Horizontal, Shape.Vertical])], {(0, 0) => (0, 0), (0, 2) => (0, 0)}, 2, 9, []) => Result.Ok([((0, 1), [Shape.Vertical])])
+
+fn cutOne(spot: Tuple<Int, Int>, shapes: List<Shape>, left: List<Shape>, done: List<Tuple<Tuple<Int, Int>, List<Shape>>>) -> Result<List<Tuple<Tuple<Int, Int>, List<Shape>>>, String>
+    ? "Records a trace that lost shapes; one with none left means the board cannot be one loop."
+    match List.len(left) == List.len(shapes)
+        true -> Result.Ok(done)
+        false -> match left
+            [] -> Result.Err("every shape at {Traces.whereIs(spot)} closes a loop too early")
+            _ -> Result.Ok(List.prepend((spot, left), done))
+
+verify cutOne
+    cutOne((0, 0), [Shape.Vertical], [Shape.Vertical], []) => Result.Ok([])
+    cutOne((0, 0), [Shape.Vertical, Shape.Horizontal], [Shape.Vertical], []) => Result.Ok([((0, 0), [Shape.Vertical])])
+    cutOne((0, 0), [Shape.Vertical], [], []) => Result.Err("every shape at row 1, column 1 closes a loop too early")
+
+fn safe(shapes: List<Shape>, spot: Tuple<Int, Int>, certain: List<Side>, chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, ends: Int, total: Int, done: List<Shape>) -> List<Shape>
+    ? "The shapes, in order, that do not close a loop too early."
+    match shapes
+        [] -> List.reverse(done)
+        [shape, ..rest] -> match closesEarly(shape, spot, certain, chainOf, ends, total)
+            true -> safe(rest, spot, certain, chainOf, ends, total, done)
+            false -> safe(rest, spot, certain, chainOf, ends, total, List.prepend(shape, done))
+
+verify safe
+    safe([], (0, 0), [], {}, 0, 0, [Shape.Vertical]) => [Shape.Vertical]
+    safe([Shape.Horizontal, Shape.Vertical], (0, 1), [], {(0, 0) => (0, 0), (0, 2) => (0, 0)}, 2, 9, []) => [Shape.Vertical]
+
+fn closesEarly(shape: Shape, spot: Tuple<Int, Int>, certain: List<Side>, chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, ends: Int, total: Int) -> Bool
+    ? "Whether the new links of a shape join tiles of one chain while links are still missing elsewhere."
+    added = newSides(Traces.sides(shape), certain, [])
+    match repeats(List.prepend(chainAt(chainOf, spot), chainsAcross(spot, added, chainOf, [])))
+        true -> ends + 2 * List.len(added) != 2 * total
+        false -> false
+
+verify closesEarly
+    closesEarly(Shape.Horizontal, (0, 1), [], {(0, 0) => (0, 0), (0, 2) => (0, 0)}, 2, 9) => true
+    closesEarly(Shape.Horizontal, (0, 1), [], {(0, 0) => (0, 0), (0, 2) => (0, 0)}, 14, 9) => false
+    closesEarly(Shape.Horizontal, (0, 1), [], {(0, 0) => (0, 0), (0, 2) => (0, 2)}, 2, 9) => false
+    closesEarly(Shape.Horizontal, (0, 1), [Side.East], {(0, 1) => (0, 0), (0, 0) => (0, 0), (0, 2) => (0, 0)}, 2, 9) => true
+    closesEarly(Shape.Horizontal, (0, 1), [Side.East], {(0, 1) => (0, 0), (0, 0) => (5, 5), (0, 2) => (0, 0)}, 2, 9) => false
+
+fn newSides(sides: List<Side>, certain: List<Side>, done: List<Side>) -> List<Side>
+    ? "The sides a shape links to that are not certain yet."
+    match sides
+        [] -> done
+        [side, ..rest] -> match List.contains(certain, side)
+            true -> newSides(rest, certain, done)
+            false -> newSides(rest, certain, List.prepend(side, done))
+
+verify newSides
+    newSides([Side.North, Side.East], [Side.East], []) => [Side.North]
+    newSides([], [], [Side.West]) => [Side.West]
+
+fn chainsAcross(spot: Tuple<Int, Int>, sides: List<Side>, chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "The chains of the tiles across the given sides."
+    match sides
+        [] -> done
+        [side, ..rest] -> chainsAcross(spot, rest, chainOf, List.prepend(chainAt(chainOf, Traces.step(spot, side)), done))
+
+verify chainsAcross
+    chainsAcross((0, 0), [Side.East], {(0, 1) => (5, 5)}, []) => [(5, 5)]
+    chainsAcross((0, 0), [], {}, [(1, 1)]) => [(1, 1)]
+
+fn chainAt(chainOf: Map<Tuple<Int, Int>, Tuple<Int, Int>>, spot: Tuple<Int, Int>) -> Tuple<Int, Int>
+    ? "The chain label of a tile."
+    Option.withDefault(Map.get(chainOf, spot), spot)
+
+verify chainAt
+    chainAt({}, (3, 4)) => (3, 4)
+    chainAt({(3, 4) => (0, 0)}, (3, 4)) => (0, 0)
+
+fn repeats(labels: List<Tuple<Int, Int>>) -> Bool
+    ? "Whether some label comes up twice."
+    match labels
+        [] -> false
+        [first, ..rest] -> match List.contains(rest, first)
+            true -> true
+            false -> repeats(rest)
+
+verify repeats
+    repeats([(0, 0), (1, 1)]) => false
+    repeats([]) => false
+    repeats([(0, 0), (1, 1), (0, 0)]) => true
+
+fn withCuts(options: Map<Tuple<Int, Int>, List<Shape>>, cuts: List<Tuple<Tuple<Int, Int>, List<Shape>>>) -> Map<Tuple<Int, Int>, List<Shape>>
+    ? "The traces with their ruled-out shapes gone."
+    match cuts
+        [] -> options
+        [(spot, shapes), ..rest] -> withCuts(Map.set(options, spot, shapes), rest)
+
+verify withCuts
+    withCuts({(0, 0) => Traces.allShapes()}, [((0, 0), [Shape.Vertical])]) => {(0, 0) => [Shape.Vertical]}
+    withCuts({}, []) => {}
+
+fn touched(cuts: List<Tuple<Tuple<Int, Int>, List<Shape>>>, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "The tiles to look at again: each cut trace and its neighbours."
+    match cuts
+        [] -> done
+        [(spot, _), ..rest] -> touched(rest, List.prepend(spot, List.concat(Traces.neighbours(spot), done)))
+
+verify touched
+    touched([((1, 1), [])], []) => [(1, 1), (0, 1), (1, 2), (2, 1), (1, 0)]
+    touched([], [(0, 0)]) => [(0, 0)]

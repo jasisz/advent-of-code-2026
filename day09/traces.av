@@ -1,0 +1,368 @@
+module Traces
+    intent =
+        "Day 9: the six trace shapes, the sketch read into the shapes each tile could be, and the narrowing of those shapes until every link is answered from both sides."
+    exposes [Shape, Side, Board, sides, allShapes, symbol, baseTime, parseBoard, settled, narrowed, anyWith, step, neighbours, whereIs]
+    effects []
+
+decision NarrowEveryTileToTheShapesItsNeighboursAllow
+    date = "2026-12-09"
+    reason =
+        "A damaged trace is one of six shapes. A link between two tiles is there from both sides or from neither, and never into an obstruction or off the board."
+        "Each trace keeps only the shapes whose four links its neighbours can still answer, and a tile that loses a shape puts its neighbours back on the queue, until nothing changes."
+        "A tile left with one shape is deduced. Only tiles next to a change get another look, so the board settles in work proportional to the shapes that go."
+    chosen = "NarrowEveryTileToTheShapesItsNeighboursAllow"
+    rejected = ["OnlyFollowKnownNeighbours", "TryEveryFullBoard"]
+    impacts = [settled, narrowed, kept]
+
+type Shape
+    Vertical
+    Horizontal
+    SouthEast
+    SouthWest
+    NorthEast
+    NorthWest
+
+type Side
+    North
+    East
+    South
+    West
+
+record Board
+    height: Int
+    width: Int
+    options: Map<Tuple<Int, Int>, List<Shape>>
+
+record Allowed
+    linked: Bool
+    apart: Bool
+
+record Around
+    north: Allowed
+    east: Allowed
+    south: Allowed
+    west: Allowed
+
+// ---- Shapes -----------------------------------------------------------------
+
+fn sides(shape: Shape) -> List<Side>
+    ? "The two sides a trace connects to."
+    match shape
+        Shape.Vertical -> [Side.North, Side.South]
+        Shape.Horizontal -> [Side.East, Side.West]
+        Shape.SouthEast -> [Side.South, Side.East]
+        Shape.SouthWest -> [Side.South, Side.West]
+        Shape.NorthEast -> [Side.North, Side.East]
+        Shape.NorthWest -> [Side.North, Side.West]
+
+verify sides
+    sides(Shape.Vertical) => [Side.North, Side.South]
+    sides(Shape.Horizontal) => [Side.East, Side.West]
+    sides(Shape.SouthEast) => [Side.South, Side.East]
+    sides(Shape.SouthWest) => [Side.South, Side.West]
+    sides(Shape.NorthEast) => [Side.North, Side.East]
+    sides(Shape.NorthWest) => [Side.North, Side.West]
+
+fn connects(shape: Shape, side: Side) -> Bool
+    ? "Whether a trace links to its neighbour on that side."
+    List.contains(sides(shape), side)
+
+verify connects
+    connects(Shape.SouthEast, Side.East) => true
+    connects(Shape.SouthEast, Side.North) => false
+
+verify connects law noTwoShapesLinkTheSameWay
+    given one: Shape = [Shape.Vertical, Shape.Horizontal, Shape.SouthEast, Shape.SouthWest, Shape.NorthEast, Shape.NorthWest]
+    given other: Shape = [Shape.Vertical, Shape.Horizontal, Shape.SouthEast, Shape.SouthWest, Shape.NorthEast, Shape.NorthWest]
+    when one != other
+    linkPattern(one) == linkPattern(other) => false
+
+fn linkPattern(shape: Shape) -> List<Bool>
+    ? "Spec helper: whether the shape links north, east, south and west."
+    [connects(shape, Side.North), connects(shape, Side.East), connects(shape, Side.South), connects(shape, Side.West)]
+
+verify linkPattern
+    linkPattern(Shape.NorthWest) => [true, false, false, true]
+
+fn opposite(side: Side) -> Side
+    ? "The side a neighbour sees us from."
+    match side
+        Side.North -> Side.South
+        Side.East -> Side.West
+        Side.South -> Side.North
+        Side.West -> Side.East
+
+verify opposite
+    opposite(Side.North) => Side.South
+    opposite(Side.East) => Side.West
+    opposite(Side.South) => Side.North
+    opposite(Side.West) => Side.East
+
+fn allShapes() -> List<Shape>
+    ? "What a damaged trace could be."
+    [Shape.Vertical, Shape.Horizontal, Shape.SouthEast, Shape.SouthWest, Shape.NorthEast, Shape.NorthWest]
+
+verify allShapes
+    List.len(allShapes()) => 6
+
+fn symbol(shape: Shape) -> String
+    ? "How the sketch draws a trace."
+    match shape
+        Shape.Vertical -> "|"
+        Shape.Horizontal -> "-"
+        Shape.SouthEast -> "F"
+        Shape.SouthWest -> "7"
+        Shape.NorthEast -> "L"
+        Shape.NorthWest -> "J"
+
+verify symbol
+    symbol(Shape.Vertical) => "|"
+    symbol(Shape.Horizontal) => "-"
+    symbol(Shape.SouthEast) => "F"
+    symbol(Shape.SouthWest) => "7"
+    symbol(Shape.NorthEast) => "L"
+    symbol(Shape.NorthWest) => "J"
+
+fn baseTime(shape: Shape) -> Int
+    ? "Microseconds to print a trace before the position factor."
+    match shape
+        Shape.Vertical -> 2
+        Shape.Horizontal -> 3
+        Shape.SouthEast -> 5
+        Shape.SouthWest -> 7
+        Shape.NorthEast -> 11
+        Shape.NorthWest -> 13
+
+verify baseTime
+    baseTime(Shape.Vertical) => 2
+    baseTime(Shape.Horizontal) => 3
+    baseTime(Shape.SouthEast) => 5
+    baseTime(Shape.SouthWest) => 7
+    baseTime(Shape.NorthEast) => 11
+    baseTime(Shape.NorthWest) => 13
+
+// ---- Reading the sketch -----------------------------------------------------
+
+fn parseBoard(text: String) -> Result<Board, String>
+    ? "The sketch: the shapes each trace could still be; obstructions are left out."
+    lines = String.split(String.trim(text), "\n")
+    match lines
+        [first, .._] -> sized(lines, String.len(first))
+        [] -> Result.Err("an empty sketch")
+
+verify parseBoard
+    parseBoard("F#\n..") => Result.Ok(Board(height = 2, width = 2, options = {(0, 0) => [Shape.SouthEast], (1, 0) => allShapes(), (1, 1) => allShapes()}))
+    parseBoard("F#\n...") => Result.Err("row 2 is 3 tiles wide, not 2")
+    parseBoard("F?") => Result.Err("not a tile: '?'")
+    parseBoard("") => Result.Ok(Board(height = 1, width = 0, options = {}))
+
+fn sized(lines: List<String>, width: Int) -> Result<Board, String>
+    ? "The board whose rows are all as wide as the first."
+    Result.Ok(Board(height = List.len(lines), width = width, options = parseRows(lines, width, 0, {})?))
+
+verify sized
+    sized(["#"], 1) => Result.Ok(Board(height = 1, width = 1, options = {}))
+
+fn parseRows(lines: List<String>, width: Int, row: Int, options: Map<Tuple<Int, Int>, List<Shape>>) -> Result<Map<Tuple<Int, Int>, List<Shape>>, String>
+    ? "Adds every row of equal width."
+    match lines
+        [] -> Result.Ok(options)
+        [line, ..rest] -> parseLine(line, String.len(line), rest, width, row, options)
+
+fn parseLine(line: String, length: Int, rest: List<String>, width: Int, row: Int, options: Map<Tuple<Int, Int>, List<Shape>>) -> Result<Map<Tuple<Int, Int>, List<Shape>>, String>
+    ? "One row, if it is as wide as the board, then the rows below."
+    match length == width
+        true -> parseRows(rest, width, row + 1, parseRow(String.chars(line), row, 0, options)?)
+        false -> Result.Err("row {row + 1} is {length} tiles wide, not {width}")
+
+verify parseLine
+    parseLine("|", 1, [], 1, 0, {}) => Result.Ok({(0, 0) => [Shape.Vertical]})
+    parseLine("||", 2, [], 1, 0, {}) => Result.Err("row 1 is 2 tiles wide, not 1")
+    parseLine("", 0, [], 0, 0, {}) => Result.Ok({})
+
+verify parseRows
+    parseRows([], 3, 0, {}) => Result.Ok({})
+    parseRows(["#", "|"], 1, 0, {}) => Result.Ok({(1, 0) => [Shape.Vertical]})
+    parseRows(["#", "|?"], 1, 0, {}) => Result.Err("row 2 is 2 tiles wide, not 1")
+
+fn parseRow(chars: List<String>, row: Int, col: Int, options: Map<Tuple<Int, Int>, List<Shape>>) -> Result<Map<Tuple<Int, Int>, List<Shape>>, String>
+    ? "Adds the traces of one row."
+    match chars
+        [] -> Result.Ok(options)
+        [char, ..rest] -> match tile(char)?
+            Option.Some(shapes) -> parseRow(rest, row, col + 1, Map.set(options, (row, col), shapes))
+            Option.None -> parseRow(rest, row, col + 1, options)
+
+verify parseRow
+    parseRow([], 4, 0, {}) => Result.Ok({})
+    parseRow(["-", "#", "7"], 4, 0, {}) => Result.Ok({(4, 0) => [Shape.Horizontal], (4, 2) => [Shape.SouthWest]})
+
+fn tile(char: String) -> Result<Option<List<Shape>>, String>
+    ? "One tile of the sketch: no trace, a known trace, or a damaged one that could be anything."
+    match char
+        "#" -> Result.Ok(Option.None)
+        "." -> Result.Ok(Option.Some(allShapes()))
+        "|" -> Result.Ok(Option.Some([Shape.Vertical]))
+        "-" -> Result.Ok(Option.Some([Shape.Horizontal]))
+        "F" -> Result.Ok(Option.Some([Shape.SouthEast]))
+        "7" -> Result.Ok(Option.Some([Shape.SouthWest]))
+        "L" -> Result.Ok(Option.Some([Shape.NorthEast]))
+        "J" -> Result.Ok(Option.Some([Shape.NorthWest]))
+        _ -> Result.Err("not a tile: '{char}'")
+
+verify tile
+    tile("#") => Result.Ok(Option.None)
+    tile(".") => Result.Ok(Option.Some(allShapes()))
+    tile("|") => Result.Ok(Option.Some([Shape.Vertical]))
+    tile("-") => Result.Ok(Option.Some([Shape.Horizontal]))
+    tile("F") => Result.Ok(Option.Some([Shape.SouthEast]))
+    tile("7") => Result.Ok(Option.Some([Shape.SouthWest]))
+    tile("L") => Result.Ok(Option.Some([Shape.NorthEast]))
+    tile("J") => Result.Ok(Option.Some([Shape.NorthWest]))
+    tile("x") => Result.Err("not a tile: 'x'")
+
+// ---- Deducing ---------------------------------------------------------------
+
+fn settled(board: Board) -> Result<Board, String>
+    ? "The board once no trace can lose another shape."
+    Result.Ok(Board.update(board, options = narrowed(board.options, Map.keys(board.options))?))
+
+verify settled
+    settled(parseBoard("..\n..")?) => parseBoard("F7\nLJ")
+    settled(parseBoard(".#")?) => Result.Err("no shape fits at row 1, column 1")
+    settled(parseBoard("#")?) => Result.Ok(Board(height = 1, width = 1, options = {}))
+
+fn narrowed(options: Map<Tuple<Int, Int>, List<Shape>>, queue: List<Tuple<Int, Int>>) -> Result<Map<Tuple<Int, Int>, List<Shape>>, String>
+    ? "Looks again at each tile on the queue until none of them can lose a shape."
+    match queue
+        [] -> Result.Ok(options)
+        [spot, ..rest] -> recheck(options, spot, Option.withDefault(Map.get(options, spot), []), rest)
+
+verify narrowed
+    narrowed({(0, 0) => allShapes()}, []) => Result.Ok({(0, 0) => allShapes()})
+    narrowed({(0, 0) => allShapes()}, [(5, 5)]) => Result.Ok({(0, 0) => allShapes()})
+    narrowed({(0, 0) => allShapes()}, [(0, 0)]) => Result.Err("no shape fits at row 1, column 1")
+
+fn recheck(options: Map<Tuple<Int, Int>, List<Shape>>, spot: Tuple<Int, Int>, current: List<Shape>, rest: List<Tuple<Int, Int>>) -> Result<Map<Tuple<Int, Int>, List<Shape>>, String>
+    ? "Keeps the shapes of one tile its neighbours allow; when some go, the neighbours are queued again."
+    left = kept(current, around(options, spot), [])
+    match List.len(left) == List.len(current)
+        true -> narrowed(options, rest)
+        false -> match left
+            [] -> Result.Err("no shape fits at {whereIs(spot)}")
+            _ -> narrowed(Map.set(options, spot, left), List.concat(neighbours(spot), rest))
+
+verify recheck
+    recheck({(0, 0) => [Shape.Vertical]}, (0, 0), [Shape.Vertical], []) => Result.Err("no shape fits at row 1, column 1")
+    recheck({(0, 0) => [Shape.Vertical, Shape.SouthEast], (0, 1) => [Shape.SouthWest], (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]}, (0, 0), [Shape.Vertical, Shape.SouthEast], []) => Result.Ok({(0, 0) => [Shape.SouthEast], (0, 1) => [Shape.SouthWest], (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]})
+    recheck({(0, 0) => [Shape.SouthEast, Shape.Horizontal], (0, 1) => allShapes(), (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]}, (0, 0), [Shape.SouthEast, Shape.Horizontal], []) => Result.Ok({(0, 0) => [Shape.SouthEast], (0, 1) => [Shape.SouthWest], (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]})
+    recheck({(0, 0) => [Shape.SouthEast], (0, 1) => [Shape.SouthWest], (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]}, (0, 0), [Shape.SouthEast], []) => Result.Ok({(0, 0) => [Shape.SouthEast], (0, 1) => [Shape.SouthWest], (1, 0) => [Shape.NorthEast], (1, 1) => [Shape.NorthWest]})
+
+fn whereIs(spot: Tuple<Int, Int>) -> String
+    ? "A tile as people count it."
+    match spot
+        (row, col) -> "row {row + 1}, column {col + 1}"
+
+verify whereIs
+    whereIs((0, 4)) => "row 1, column 5"
+
+fn kept(shapes: List<Shape>, near: Around, done: List<Shape>) -> List<Shape>
+    ? "The shapes, in order, whose every link or gap the neighbours can answer."
+    match shapes
+        [] -> List.reverse(done)
+        [shape, ..rest] -> match fits(shape, near)
+            true -> kept(rest, near, List.prepend(shape, done))
+            false -> kept(rest, near, done)
+
+verify kept
+    kept(allShapes(), Around(north = closed(), east = open(), south = open(), west = closed()), []) => [Shape.SouthEast]
+    kept(allShapes(), Around(north = open(), east = open(), south = open(), west = open()), []) => allShapes()
+    kept([], Around(north = open(), east = open(), south = open(), west = open()), [Shape.Vertical]) => [Shape.Vertical]
+
+fn closed() -> Allowed
+    ? "Spec helper: a side nothing can link to."
+    Allowed(linked = false, apart = true)
+
+verify closed
+    closed().linked => false
+
+fn open() -> Allowed
+    ? "Spec helper: a side that could go either way."
+    Allowed(linked = true, apart = true)
+
+verify open
+    open().apart => true
+
+fn fits(shape: Shape, near: Around) -> Bool
+    ? "Whether all four sides allow what the shape does there."
+    Bool.and(Bool.and(meets(connects(shape, Side.North), near.north), meets(connects(shape, Side.East), near.east)), Bool.and(meets(connects(shape, Side.South), near.south), meets(connects(shape, Side.West), near.west)))
+
+verify fits
+    fits(Shape.Vertical, Around(north = open(), east = closed(), south = open(), west = closed())) => true
+    fits(Shape.Vertical, Around(north = closed(), east = open(), south = open(), west = open())) => false
+    fits(Shape.Horizontal, Around(north = open(), east = closed(), south = open(), west = open())) => false
+    fits(Shape.Vertical, Around(north = open(), east = open(), south = closed(), west = open())) => false
+    fits(Shape.Horizontal, Around(north = open(), east = open(), south = open(), west = closed())) => false
+
+fn meets(wanted: Bool, side: Allowed) -> Bool
+    ? "Whether a side allows a link, or a gap, as wanted."
+    match wanted
+        true -> side.linked
+        false -> side.apart
+
+verify meets
+    meets(true, Allowed(linked = true, apart = false)) => true
+    meets(false, Allowed(linked = true, apart = false)) => false
+
+fn around(options: Map<Tuple<Int, Int>, List<Shape>>, spot: Tuple<Int, Int>) -> Around
+    ? "What the four neighbours of a tile still allow."
+    Around(north = allowed(options, spot, Side.North), east = allowed(options, spot, Side.East), south = allowed(options, spot, Side.South), west = allowed(options, spot, Side.West))
+
+verify around
+    around({}, (0, 0)) => Around(north = closed(), east = closed(), south = closed(), west = closed())
+
+fn allowed(options: Map<Tuple<Int, Int>, List<Shape>>, spot: Tuple<Int, Int>, side: Side) -> Allowed
+    ? "Whether the neighbour on that side could link back, and whether it could leave a gap; off the board and obstructions never link."
+    match Map.get(options, step(spot, side))
+        Option.None -> closed()
+        Option.Some(theirs) -> Allowed(linked = anyWith(theirs, opposite(side), true), apart = anyWith(theirs, opposite(side), false))
+
+verify allowed
+    allowed({(0, 1) => [Shape.Horizontal]}, (0, 0), Side.East) => Allowed(linked = true, apart = false)
+    allowed({(0, 1) => [Shape.Vertical, Shape.SouthWest]}, (0, 0), Side.East) => Allowed(linked = true, apart = true)
+    allowed({(0, 1) => [Shape.Horizontal]}, (0, 0), Side.South) => closed()
+
+fn anyWith(shapes: List<Shape>, side: Side, wanted: Bool) -> Bool
+    ? "Whether some shape links on that side exactly when wanted."
+    match shapes
+        [] -> false
+        [shape, ..rest] -> match connects(shape, side) == wanted
+            true -> true
+            false -> anyWith(rest, side, wanted)
+
+verify anyWith
+    anyWith([], Side.North, true) => false
+    anyWith([Shape.Horizontal, Shape.Vertical], Side.North, true) => true
+    anyWith([Shape.Vertical], Side.North, false) => false
+
+fn step(spot: Tuple<Int, Int>, side: Side) -> Tuple<Int, Int>
+    ? "The neighbouring tile on that side."
+    match spot
+        (row, col) -> match side
+            Side.North -> (row - 1, col)
+            Side.East -> (row, col + 1)
+            Side.South -> (row + 1, col)
+            Side.West -> (row, col - 1)
+
+verify step
+    step((3, 3), Side.North) => (2, 3)
+    step((3, 3), Side.East) => (3, 4)
+    step((3, 3), Side.South) => (4, 3)
+    step((3, 3), Side.West) => (3, 2)
+
+fn neighbours(spot: Tuple<Int, Int>) -> List<Tuple<Int, Int>>
+    ? "The four tiles next to one."
+    [step(spot, Side.North), step(spot, Side.East), step(spot, Side.South), step(spot, Side.West)]
+
+verify neighbours
+    neighbours((1, 1)) => [(0, 1), (1, 2), (2, 1), (1, 0)]
