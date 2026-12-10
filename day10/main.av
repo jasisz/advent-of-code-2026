@@ -1,308 +1,19 @@
 module Day10
     intent =
         "Advent of Code 2026, day 10: Icy Expanse."
-        "Finds, for every region of the frozen lake, the fewest instructions that bring each robot into a shelter of its own, and multiplies them together."
-    exposes [parseRegion, parseRegions, distancesFrom, costsOf, fewest, solve, main]
+        "Finds, for every region of the frozen lake, the fewest instructions that bring each robot into a shelter of its own, and multiplies them together: first sending each robot its own instructions, then broadcasting every instruction to all of them."
+    exposes [solve, solveBroadcast, main]
     effects [Args.get, Console.print, Disk.readText]
-
-decision MatchRobotsToSheltersByWalkingDistance
-    date = "2026-12-10"
-    reason =
-        "Robots are all alike, so when one would bump into another the two can trade shelters and walk on in each other's place; the total stays the same."
-        "So collisions never cost anything, and the answer is the cheapest way to pair robots with shelters, each pair costing their walking distance in the maze."
-        "One breadth-first walk per robot gives the distances; a robot-by-robot table over the shelters already taken finds the cheapest pairing, at most 2^12 rows here."
-    chosen = "MatchRobotsToSheltersByWalkingDistance"
-    rejected = ["SearchEveryJointPositionOfTheRobots"]
-    impacts = [costsOf, fewest]
-
-record Region
-    open: Map<Tuple<Int, Int>, String>
-    robots: List<Tuple<Int, Int>>
-    shelters: List<Tuple<Int, Int>>
-
-// ---- Parsing ----------------------------------------------------------------
-
-fn parseRegions(text: String) -> Result<List<Region>, String>
-    ? "Every region of the map; regions are separated by blank lines."
-    collected(String.split(String.trim(text), "\n\n"), [])
-
-verify parseRegions
-    parseRegions("#@S#\n\n#S@#") => Result.Ok([Region(open = {(0, 1) => "@", (0, 2) => "S"}, robots = [(0, 1)], shelters = [(0, 2)]), Region(open = {(0, 1) => "S", (0, 2) => "@"}, robots = [(0, 2)], shelters = [(0, 1)])])
-    parseRegions("#S#") => Result.Err("a region without robots")
-    parseRegions("") => Result.Err("a region without robots")
-
-fn collected(texts: List<String>, done: List<Region>) -> Result<List<Region>, String>
-    ? "Parses the regions one by one, keeping their order."
-    match texts
-        [] -> Result.Ok(List.reverse(done))
-        [text, ..rest] -> collected(rest, List.prepend(parseRegion(text)?, done))
-
-verify collected
-    collected([], []) => Result.Ok([])
-    collected(["@S", "x"], []) => Result.Err("not a tile: 'x'")
-
-fn parseRegion(text: String) -> Result<Region, String>
-    ? "The open tiles of one region, with where its robots start and where its shelters are."
-    scanRows(String.split(String.trim(text), "\n"), 0, {}, [], [])
-
-verify parseRegion
-    parseRegion("#@.\n.S#\n") => Result.Ok(Region(open = {(0, 1) => "@", (0, 2) => ".", (1, 0) => ".", (1, 1) => "S"}, robots = [(0, 1)], shelters = [(1, 1)]))
-    parseRegion("#@#\n#?#") => Result.Err("not a tile: '?'")
-    parseRegion("@@\nS.") => Result.Err("2 robots but only 1 shelter")
-    parseRegion("S.") => Result.Err("a region without robots")
-    parseRegion("") => Result.Err("a region without robots")
-
-fn scanRows(lines: List<String>, row: Int, open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, shelters: List<Tuple<Int, Int>>) -> Result<Region, String>
-    ? "Reads the rows from row on."
-    match lines
-        [] -> checked(Region(open = open, robots = List.reverse(robots), shelters = List.reverse(shelters)))
-        [line, ..rest] -> scanRow(String.chars(line), row, 0, rest, open, robots, shelters)
-
-verify scanRows
-    scanRows([], 0, {(0, 0) => "@", (0, 1) => "S"}, [(0, 0)], [(0, 1)]) => Result.Ok(Region(open = {(0, 0) => "@", (0, 1) => "S"}, robots = [(0, 0)], shelters = [(0, 1)]))
-    scanRows(["S@"], 0, {}, [], []) => Result.Ok(Region(open = {(0, 0) => "S", (0, 1) => "@"}, robots = [(0, 1)], shelters = [(0, 0)]))
-    scanRows([], 0, {}, [], []) => Result.Err("a region without robots")
-
-fn scanRow(tiles: List<String>, row: Int, col: Int, lines: List<String>, open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, shelters: List<Tuple<Int, Int>>) -> Result<Region, String>
-    ? "Reads one row from col on, then the rows below it."
-    match tiles
-        [] -> scanRows(lines, row + 1, open, robots, shelters)
-        [tile, ..rest] -> match tile
-            "#" -> scanRow(rest, row, col + 1, lines, open, robots, shelters)
-            "." -> scanRow(rest, row, col + 1, lines, Map.set(open, (row, col), tile), robots, shelters)
-            "@" -> scanRow(rest, row, col + 1, lines, Map.set(open, (row, col), tile), List.prepend((row, col), robots), shelters)
-            "S" -> scanRow(rest, row, col + 1, lines, Map.set(open, (row, col), tile), robots, List.prepend((row, col), shelters))
-            _ -> Result.Err("not a tile: '{tile}'")
-
-verify scanRow
-    scanRow(["#", "."], 3, 0, [], {}, [], []) => Result.Err("a region without robots")
-    scanRow([], 3, 0, ["@S"], {}, [], []) => Result.Ok(Region(open = {(4, 0) => "@", (4, 1) => "S"}, robots = [(4, 0)], shelters = [(4, 1)]))
-    scanRow(["S", "@"], 3, 0, [], {}, [], []) => Result.Ok(Region(open = {(3, 0) => "S", (3, 1) => "@"}, robots = [(3, 1)], shelters = [(3, 0)]))
-
-fn checked(region: Region) -> Result<Region, String>
-    ? "Rejects regions where the robots cannot each get a shelter of their own."
-    match region.robots
-        [] -> Result.Err("a region without robots")
-        _ -> enough(region, List.len(region.robots), List.len(region.shelters))
-
-verify checked
-    checked(Region(open = {}, robots = [(0, 0)], shelters = [(0, 0)])) => Result.Ok(Region(open = {}, robots = [(0, 0)], shelters = [(0, 0)]))
-    checked(Region(open = {}, robots = [], shelters = [(0, 0)])) => Result.Err("a region without robots")
-
-fn enough(region: Region, robots: Int, shelters: Int) -> Result<Region, String>
-    ? "Rejects a region with more robots than shelters."
-    match robots > shelters
-        true -> Result.Err("{robots} robots but only {shelters} shelter")
-        false -> Result.Ok(region)
-
-verify enough
-    enough(Region(open = {}, robots = [], shelters = []), 2, 1) => Result.Err("2 robots but only 1 shelter")
-    enough(Region(open = {}, robots = [], shelters = []), 1, 1) => Result.Ok(Region(open = {}, robots = [], shelters = []))
-
-// ---- Walking distances ------------------------------------------------------
-
-fn distancesFrom(open: Map<Tuple<Int, Int>, String>, start: Tuple<Int, Int>) -> Map<Tuple<Int, Int>, Int>
-    ? "How many moves it takes to walk from start to every open tile it can reach."
-    spread(open, [start], [], 0, Map.set({}, start, 0))
-
-verify distancesFrom
-    distancesFrom({(0, 0) => "@", (0, 1) => ".", (1, 1) => "S", (5, 5) => "."}, (0, 0)) => {(0, 0) => 0, (0, 1) => 1, (1, 1) => 2}
-
-verify distancesFrom law walkingBackTakesAsLong
-    given a: Tuple<Int, Int> = [(1, 1), (1, 7), (3, 3), (5, 5), (5, 11)]
-    given b: Tuple<Int, Int> = [(1, 1), (1, 7), (3, 3), (5, 5), (5, 11)]
-    Map.get(distancesFrom(parseRegion(exampleOne())?.open, a), b) => Map.get(distancesFrom(parseRegion(exampleOne())?.open, b), a)
-
-verify distancesFrom law neighboursAreOneMoveApart
-    given spot: Tuple<Int, Int> = [(1, 1), (2, 1), (3, 1), (3, 2), (3, 3), (5, 5), (5, 4), (4, 7), (3, 9)]
-    given step: Tuple<Int, Int> = [(0, 1), (0, -1), (1, 0), (-1, 0)]
-    oneApart(distancesFrom(parseRegion(exampleOne())?.open, (1, 1)), spot, step) => true
-
-fn spread(open: Map<Tuple<Int, Int>, String>, frontier: List<Tuple<Int, Int>>, next: List<Tuple<Int, Int>>, depth: Int, seen: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
-    ? "Breadth first: the frontier is depth moves away, next collects the tiles one move further."
-    match frontier
-        [] -> match next
-            [] -> seen
-            _ -> spread(open, next, [], depth + 1, seen)
-        [spot, ..rest] -> reached(open, rest, next, depth, seen, neighbours(spot))
-
-verify spread
-    spread({(0, 0) => "."}, [], [], 4, {(0, 0) => 4}) => {(0, 0) => 4}
-    spread({(0, 0) => ".", (0, 1) => "."}, [(0, 0)], [], 0, {(0, 0) => 0}) => {(0, 0) => 0, (0, 1) => 1}
-
-fn reached(open: Map<Tuple<Int, Int>, String>, frontier: List<Tuple<Int, Int>>, next: List<Tuple<Int, Int>>, depth: Int, seen: Map<Tuple<Int, Int>, Int>, candidates: List<Tuple<Int, Int>>) -> Map<Tuple<Int, Int>, Int>
-    ? "Marks the open, unseen candidates as one move further than depth."
-    match candidates
-        [] -> spread(open, frontier, next, depth, seen)
-        [spot, ..more] -> match Bool.and(Map.has(open, spot), Map.has(seen, spot) == false)
-            true -> reached(open, frontier, List.prepend(spot, next), depth, Map.set(seen, spot, depth + 1), more)
-            false -> reached(open, frontier, next, depth, seen, more)
-
-verify reached
-    reached({(0, 0) => ".", (0, 1) => "."}, [], [], 0, {(0, 0) => 0}, [(0, 1), (0, 0), (9, 9)]) => {(0, 0) => 0, (0, 1) => 1}
-    reached({(0, 0) => "."}, [], [], 0, {(0, 0) => 0}, []) => {(0, 0) => 0}
-
-fn neighbours(spot: Tuple<Int, Int>) -> List<Tuple<Int, Int>>
-    ? "The four tiles one move up, down, left or right."
-    match spot
-        (row, col) -> [(row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)]
-
-verify neighbours
-    neighbours((2, 5)) => [(1, 5), (3, 5), (2, 4), (2, 6)]
-
-// ---- Pairing robots with shelters ---------------------------------------------
-
-fn costsOf(region: Region) -> List<List<Option<Int>>>
-    ? "For each robot, how far it walks to each shelter, or None when it cannot get there."
-    costRows(region.open, region.robots, region.shelters, [])
-
-verify costsOf
-    costsOf(parseRegion("@.S#S\n#.###\n@.###")?) => [[Option.Some(2), Option.None], [Option.Some(4), Option.None]]
-
-fn costRows(open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, shelters: List<Tuple<Int, Int>>, done: List<List<Option<Int>>>) -> List<List<Option<Int>>>
-    ? "One row of walking distances per robot, in order."
-    match robots
-        [] -> List.reverse(done)
-        [robot, ..rest] -> costRows(open, rest, shelters, List.prepend(costRow(distancesFrom(open, robot), shelters, []), done))
-
-verify costRows
-    costRows({}, [], [(0, 0)], []) => []
-    costRows({(0, 0) => "@", (0, 1) => "S"}, [(0, 0)], [(0, 1)], []) => [[Option.Some(1)]]
-
-fn costRow(distances: Map<Tuple<Int, Int>, Int>, shelters: List<Tuple<Int, Int>>, done: List<Option<Int>>) -> List<Option<Int>>
-    ? "The distance to each shelter, in order."
-    match shelters
-        [] -> List.reverse(done)
-        [shelter, ..rest] -> costRow(distances, rest, List.prepend(Map.get(distances, shelter), done))
-
-verify costRow
-    costRow({(0, 1) => 3}, [(0, 1), (2, 2)], []) => [Option.Some(3), Option.None]
-    costRow({}, [], [Option.None]) => [Option.None]
-
-fn fewest(region: Region) -> Result<Int, String>
-    ? "The fewest instructions that put every robot of the region in a shelter of its own."
-    cheapest(Map.values(assigned(costsOf(region), Map.set({}, blank(List.len(region.shelters), ""), 0))))
-
-verify fewest
-    fewest(parseRegion(exampleOne())?) => Result.Ok(28)
-    fewest(parseRegion(exampleTwo())?) => Result.Ok(36)
-    fewest(parseRegion(exampleThree())?) => Result.Ok(48)
-    fewest(parseRegion("@S")?) => Result.Ok(1)
-    fewest(parseRegion("@#S")?) => Result.Err("the robots cannot all reach a shelter of their own")
-    fewest(parseRegion("@.S\n#.#\n@#S")?) => Result.Err("the robots cannot all reach a shelter of their own")
-
-verify fewest law robotsAndSheltersCanTradePlaces
-    given text: String = [exampleOne(), exampleTwo(), exampleThree(), "@.S.@\n.#.#S", "S@\n@S"]
-    fewest(parseRegion(traded(text))?) => fewest(parseRegion(text)?)
-
-verify fewest law aMirroredRegionTakesAsLong
-    given text: String = [exampleOne(), exampleTwo(), exampleThree(), "@.S.@\n.#.#S", "S@\n@S"]
-    fewest(parseRegion(mirrored(text))?) => fewest(parseRegion(text)?)
-
-verify fewest law noRobotBeatsItsNearestShelter
-    given text: String = [exampleOne(), exampleTwo(), exampleThree(), "@.S.@\n.#.#S", "@.@.S\n....S"]
-    fewest(parseRegion(text)?)? >= nearestTotal(costsOf(parseRegion(text)?), 0) => true
-
-verify fewest law noPairingBeatsIt
-    given text: String = [exampleOne(), exampleTwo(), exampleThree(), "@.S.@\n.#.#S", "@.@.S\n....S"]
-    fewest(parseRegion(text)?)? <= inOrder(costsOf(parseRegion(text)?), 0, 0) => true
-
-fn assigned(rows: List<List<Option<Int>>>, layer: Map<String, Int>) -> Map<String, Int>
-    ? "Gives the robots shelters one by one; the layer maps the shelters taken so far (x taken, . free) to the cheapest way to take them."
-    match rows
-        [] -> layer
-        [row, ..rest] -> assigned(rest, advanced(row, Map.entries(layer), {}))
-
-verify assigned
-    assigned([], {"." => 0}) => {"." => 0}
-    assigned([[Option.Some(1), Option.Some(5)], [Option.Some(2), Option.Some(3)]], {".." => 0}) => {"xx" => 4}
-
-fn advanced(row: List<Option<Int>>, entries: List<Tuple<String, Int>>, next: Map<String, Int>) -> Map<String, Int>
-    ? "Every way to send one more robot to a free shelter, from every set of shelters taken so far."
-    match entries
-        [] -> next
-        [(taken, cost), ..rest] -> advanced(row, rest, placed(row, 0, taken, cost, next))
-
-verify advanced
-    advanced([Option.Some(1)], [], {"x" => 3}) => {"x" => 3}
-    advanced([Option.Some(1), Option.Some(2)], [(".x", 3), ("x.", 1)], {}) => {"xx" => 3}
-
-fn placed(row: List<Option<Int>>, index: Int, taken: String, cost: Int, next: Map<String, Int>) -> Map<String, Int>
-    ? "Sends the robot to each free shelter from index on that it can reach."
-    match row
-        [] -> next
-        [Option.None, ..rest] -> placed(rest, index + 1, taken, cost, next)
-        [Option.Some(distance), ..rest] -> placed(rest, index + 1, taken, cost, takenIfFree(taken, index, cost + distance, next))
-
-verify placed
-    placed([Option.None, Option.Some(2), Option.Some(7)], 0, "..x", 1, {}) => {".xx" => 3}
-    placed([], 0, ".", 1, {"x" => 2}) => {"x" => 2}
-
-fn takenIfFree(taken: String, index: Int, cost: Int, next: Map<String, Int>) -> Map<String, Int>
-    ? "Takes the shelter at index if it is still free, keeping the cheaper cost."
-    match String.charAt(taken, index)
-        Option.Some(".") -> kept(next, String.slice(taken, 0, index) + "x" + String.slice(taken, index + 1, String.len(taken)), cost)
-        _ -> next
-
-verify takenIfFree
-    takenIfFree(".x.", 1, 5, {}) => {}
-    takenIfFree(".x.", 2, 5, {}) => {".xx" => 5}
-    takenIfFree(".x.", 3, 5, {}) => {}
-
-fn kept(layer: Map<String, Int>, key: String, cost: Int) -> Map<String, Int>
-    ? "The layer with cost for key, unless it already knows a cheaper or equal one."
-    match Map.get(layer, key)
-        Option.None -> Map.set(layer, key, cost)
-        Option.Some(known) -> match known <= cost
-            true -> layer
-            false -> Map.set(layer, key, cost)
-
-verify kept
-    kept({}, "x", 4) => {"x" => 4}
-    kept({"x" => 3}, "x", 4) => {"x" => 3}
-    kept({"x" => 3}, "x", 3) => {"x" => 3}
-    kept({"x" => 5}, "x", 4) => {"x" => 4}
-
-fn blank(count: Int, done: String) -> String
-    ? "count free shelters."
-    match count <= 0
-        true -> done
-        false -> blank(count - 1, done + ".")
-
-verify blank
-    blank(0, "") => ""
-    blank(3, "") => "..."
-
-fn cheapest(costs: List<Int>) -> Result<Int, String>
-    ? "The smallest cost, if any robot pairing works at all."
-    match costs
-        [] -> Result.Err("the robots cannot all reach a shelter of their own")
-        [first, ..rest] -> Result.Ok(smallest(rest, first))
-
-verify cheapest
-    cheapest([]) => Result.Err("the robots cannot all reach a shelter of their own")
-    cheapest([7, 3, 5]) => Result.Ok(3)
-
-fn smallest(costs: List<Int>, best: Int) -> Int
-    ? "The smallest of best and the costs."
-    match costs
-        [] -> best
-        [cost, ..rest] -> match cost < best
-            true -> smallest(rest, cost)
-            false -> smallest(rest, best)
-
-verify smallest
-    smallest([4, 2, 9], 3) => 2
-    smallest([], 3) => 3
+    depends [Regions, Pairing, Broadcast]
 
 // ---- The puzzle -------------------------------------------------------------
 
 fn solve(text: String) -> Result<Int, String>
     ? "The fewest instructions of every region, multiplied together."
-    product(parseRegions(text)?, 1)
+    product(Regions.parseRegions(text)?, 1)
 
 verify solve
-    solve(exampleOne() + "\n\n" + exampleTwo() + "\n\n" + exampleThree() + "\n") => Result.Ok(48384)
+    solve(Regions.exampleOne() + "\n\n" + Regions.exampleTwo() + "\n\n" + Regions.exampleThree() + "\n") => Result.Ok(48384)
     solve("@#S") => Result.Err("the robots cannot all reach a shelter of their own")
     solve("@?") => Result.Err("not a tile: '?'")
 
@@ -310,11 +21,30 @@ fn product(regions: List<Region>, total: Int) -> Result<Int, String>
     ? "Multiplies in the fewest instructions of each region."
     match regions
         [] -> Result.Ok(total)
-        [region, ..rest] -> product(rest, total * fewest(region)?)
+        [region, ..rest] -> product(rest, total * Pairing.fewest(region)?)
 
 verify product
     product([], 7) => Result.Ok(7)
-    product([parseRegion("@.S")?], 7) => Result.Ok(14)
+    product([Regions.parseRegion("@.S")?], 7) => Result.Ok(14)
+
+fn solveBroadcast(text: String) -> Result<Int, String>
+    ? "The fewest broadcast instructions of every region, multiplied together."
+    broadcastProduct(Regions.parseRegions(text)?, 1)
+
+verify solveBroadcast
+    solveBroadcast(Regions.exampleOne() + "\n\n" + Regions.exampleTwo() + "\n") => Result.Ok(336)
+    solveBroadcast("@.S\n\n@.S#@..S") => Result.Ok(6)
+    solveBroadcast("@?") => Result.Err("not a tile: '?'")
+
+fn broadcastProduct(regions: List<Region>, total: Int) -> Result<Int, String>
+    ? "Multiplies in the fewest broadcast instructions of each region."
+    match regions
+        [] -> Result.Ok(total)
+        [region, ..rest] -> broadcastProduct(rest, total * Broadcast.broadcast(region)?)
+
+verify broadcastProduct
+    broadcastProduct([], 7) => Result.Ok(7)
+    broadcastProduct([Regions.parseRegion("@.S")?], 7) => Result.Ok(14)
 
 fn inputPath(args: List<String>) -> String
     ? "The first CLI argument, or input.txt."
@@ -327,10 +57,11 @@ verify inputPath
     inputPath(["example.txt"]) => "example.txt"
 
 fn main() -> Result<Unit, String>
-    ? "Reads the map and prints the product of the fewest instructions per region."
+    ? "Reads the map and prints the product of the fewest instructions per region, sent one robot at a time and then broadcast."
     ! [Args.get, Console.print, Disk.readText]
     text = Disk.readText(inputPath(Args.get()))?
-    Result.Ok(Console.print("Part 1: {shown(solve(text))}"))
+    Console.print("Part 1: {shown(solve(text))}")
+    Result.Ok(Console.print("Part 2: {shown(solveBroadcast(text))}"))
 
 fn shown(answer: Result<Int, String>) -> String
     ? "The answer, or why there is none."
@@ -342,130 +73,3 @@ verify shown
     shown(Result.Ok(7)) => "7"
     shown(Result.Err("no")) => "no"
 
-// ---- Spec helpers -----------------------------------------------------------
-
-fn exampleOne() -> String
-    ? "Spec helper: the first region of the puzzle's example."
-    "###################\n#@#...#@....#@....#\n#.#.#.#.###.#.#####\n#...#.#.#.#.#.#...#\n#.#####.#.#.#.#.#.#\n#....S#...#S#...#S#\n###################"
-
-fn exampleTwo() -> String
-    ? "Spec helper: the second region of the puzzle's example."
-    "#########################\n#@..#.#@....#@..#.#@....#\n#.###.#.#####.#.#.#####.#\n#.....#.#...#.#.#.#.#...#\n#####.#.#.###.###.#.#.###\n#....S#....S#....S#....S#\n#########################"
-
-fn exampleThree() -> String
-    ? "Spec helper: the third region of the puzzle's example."
-    "#########################\n#@..#...#@....#.#@......#\n#.#.#.#.#.#####.#.#.#####\n#.#...#.#.#.....#.#.....#\n#.#######.#.###.#.#####.#\n#...#...#.#...#.#.#...#.#\n#.#.#.###.###.#.#.###.#.#\n#.#....S#.....#S#...#..S#\n#########################"
-
-fn traded(text: String) -> String
-    ? "Spec helper: the region with every robot and shelter swapped."
-    String.join(tradedTiles(String.chars(text), []), "")
-
-verify traded
-    traded("@.S\n#S@") => "S.@\n#@S"
-
-fn tradedTiles(tiles: List<String>, done: List<String>) -> List<String>
-    ? "Spec helper: robots become shelters and shelters robots."
-    match tiles
-        [] -> List.reverse(done)
-        [tile, ..rest] -> match tile
-            "@" -> tradedTiles(rest, List.prepend("S", done))
-            "S" -> tradedTiles(rest, List.prepend("@", done))
-            _ -> tradedTiles(rest, List.prepend(tile, done))
-
-verify tradedTiles
-    tradedTiles([], ["x"]) => ["x"]
-    tradedTiles(["@", "#"], []) => ["S", "#"]
-
-fn mirrored(text: String) -> String
-    ? "Spec helper: the region seen in a mirror, every row read right to left."
-    String.join(mirroredRows(String.split(text, "\n"), []), "\n")
-
-verify mirrored
-    mirrored("@.#\nS##") => "#.@\n##S"
-
-fn mirroredRows(rows: List<String>, done: List<String>) -> List<String>
-    ? "Spec helper: each row reversed."
-    match rows
-        [] -> List.reverse(done)
-        [row, ..rest] -> mirroredRows(rest, List.prepend(String.join(List.reverse(String.chars(row)), ""), done))
-
-verify mirroredRows
-    mirroredRows([], ["x"]) => ["x"]
-    mirroredRows(["ab", "cd"], []) => ["ba", "dc"]
-
-fn nearestTotal(rows: List<List<Option<Int>>>, total: Int) -> Int
-    ? "Spec helper: what the robots would walk if each could take its nearest shelter."
-    match rows
-        [] -> total
-        [row, ..rest] -> nearestTotal(rest, total + nearest(row, 1000000000))
-
-verify nearestTotal
-    nearestTotal([[Option.Some(4), Option.Some(2)], [Option.Some(2), Option.None]], 0) => 4
-    nearestTotal([], 5) => 5
-
-fn nearest(row: List<Option<Int>>, best: Int) -> Int
-    ? "Spec helper: the shortest distance in a row."
-    match row
-        [] -> best
-        [Option.Some(distance), ..rest] -> match distance < best
-            true -> nearest(rest, distance)
-            false -> nearest(rest, best)
-        [Option.None, ..rest] -> nearest(rest, best)
-
-verify nearest
-    nearest([Option.None, Option.Some(3), Option.Some(5)], 9) => 3
-    nearest([], 9) => 9
-
-fn inOrder(rows: List<List<Option<Int>>>, index: Int, total: Int) -> Int
-    ? "Spec helper: what the robots walk if robot n takes shelter n, one pairing among many."
-    match rows
-        [] -> total
-        [row, ..rest] -> inOrder(rest, index + 1, total + distanceAt(row, index))
-
-verify inOrder
-    inOrder([[Option.Some(4), Option.Some(2)], [Option.Some(2), Option.Some(6)]], 0, 0) => 10
-    inOrder([], 0, 5) => 5
-
-fn distanceAt(row: List<Option<Int>>, index: Int) -> Int
-    ? "Spec helper: the distance to shelter index, or a huge one if it cannot be reached."
-    match row
-        [] -> 1000000000
-        [first, ..rest] -> match index == 0
-            true -> orHuge(first)
-            false -> distanceAt(rest, index - 1)
-
-verify distanceAt
-    distanceAt([Option.Some(4)], 0) => 4
-    distanceAt([Option.None], 0) => 1000000000
-    distanceAt([], 0) => 1000000000
-    distanceAt([Option.None, Option.Some(6)], 1) => 6
-    distanceAt([Option.Some(2), Option.None], 1) => 1000000000
-
-fn orHuge(distance: Option<Int>) -> Int
-    ? "Spec helper: the distance, or a huge one when the shelter cannot be reached."
-    match distance
-        Option.Some(value) -> value
-        Option.None -> 1000000000
-
-verify orHuge
-    orHuge(Option.Some(3)) => 3
-    orHuge(Option.None) => 1000000000
-
-fn oneApart(distances: Map<Tuple<Int, Int>, Int>, spot: Tuple<Int, Int>, step: Tuple<Int, Int>) -> Bool
-    ? "Spec helper: two reachable neighbouring tiles are at most one move apart in distance."
-    match (Map.get(distances, spot), Map.get(distances, moved(spot, step)))
-        (Option.Some(here), Option.Some(there)) -> Bool.and(here - there <= 1, there - here <= 1)
-        _ -> true
-
-verify oneApart
-    oneApart({(0, 0) => 1, (0, 1) => 3}, (0, 0), (0, 1)) => false
-    oneApart({(0, 0) => 1, (0, 1) => 2}, (0, 0), (0, 1)) => true
-    oneApart({(0, 0) => 1}, (0, 0), (0, 1)) => true
-
-fn moved(spot: Tuple<Int, Int>, step: Tuple<Int, Int>) -> Tuple<Int, Int>
-    ? "Spec helper: spot shifted by step."
-    match (spot, step)
-        ((row, col), (down, right)) -> (row + down, col + right)
-
-verify moved
-    moved((2, 3), (-1, 1)) => (1, 4)

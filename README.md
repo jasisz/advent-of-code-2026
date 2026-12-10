@@ -29,7 +29,7 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 7 | [Lava Flows](https://adventofcode.com/2026/day/7) | ⭐⭐ | [day07/main.av](day07/main.av) |
 | 8 | [Word Pass](https://adventofcode.com/2026/day/8) | ⭐⭐ | [day08/main.av](day08/main.av) |
 | 9 | [Peaceful Parlor](https://adventofcode.com/2026/day/9) | ⭐⭐ | [day09/main.av](day09/main.av) |
-| 10 | [Icy Expanse](https://adventofcode.com/2026/day/10) | ⭐ | [day10/main.av](day10/main.av) |
+| 10 | [Icy Expanse](https://adventofcode.com/2026/day/10) | ⭐⭐ | [day10/main.av](day10/main.av) |
 
 ## Running
 

@@ -1,0 +1,306 @@
+module Broadcast
+    intent =
+        "Advent of Code 2026, day 10, part 2: the fewest instructions when every instruction goes to all robots of a region at once."
+    exposes [broadcast]
+    effects []
+    depends [Regions, Pairing]
+
+decision SearchWhereAllTheRobotsStandAtOnce
+    date = "2026-12-10"
+    reason =
+        "One instruction moves every robot, so they can no longer be planned one by one: a state is where all of them stand together."
+        "In every region of the input each robot walks its own walled-off maze, so robots never meet and no rule for pushing past each other is needed; apart checks that."
+        "The search is A*: no instruction brings a robot more than one step closer to a shelter, so the longest walk any robot still has never overestimates the instructions left."
+    chosen = "SearchWhereAllTheRobotsStandAtOnce"
+    rejected = ["PlanEachRobotAloneThenMergeThePlans"]
+    impacts = [broadcast]
+
+record Maze
+    open: Map<Tuple<Int, Int>, String>
+    toShelter: Map<Tuple<Int, Int>, Int>
+
+fn broadcast(region: Region) -> Result<Int, String>
+    ? "The fewest instructions, each sent to every robot, after which all robots stand in shelters at once."
+    ready = apart(region)?
+    maze = Maze(open = ready.open, toShelter = Regions.distancesFromAny(ready.open, ready.shelters))
+    searched(maze, 0, Map.set({}, farthest(maze.toShelter, ready.robots, 0), [(0, ready.robots)]), Map.set({}, ready.robots, 0))
+
+verify broadcast
+    broadcast(Regions.parseRegion(Regions.exampleOne())?) => Result.Ok(21)
+    broadcast(Regions.parseRegion(Regions.exampleTwo())?) => Result.Ok(16)
+    broadcast(Regions.parseRegion("@.S")?) => Result.Ok(2)
+    broadcast(Regions.parseRegion("@.S#S.@")?) => Result.Err("no instructions bring every robot into a shelter at once")
+    broadcast(Regions.parseRegion("@.@\nS#S")?) => Result.Err("two robots share a maze, and nothing says how they would get past each other")
+
+verify broadcast law neverMoreThanThePuzzlesOwnInstructions
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo()]
+    broadcast(Regions.parseRegion(text)?)? <= String.len(puzzleInstructions(text)) => true
+
+verify broadcast law oneRobotWalksItsShortestWay
+    given text: String = ["@.S", "S..\n.#.\n..@", "#####\n#@#.#\n#...#\n#.#S#\n#####", "@....\n.###.\n....S"]
+    broadcast(Regions.parseRegion(text)?) => Pairing.fewest(Regions.parseRegion(text)?)
+
+verify broadcast law aMirroredRegionTakesAsLong
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo(), "@.S#S.@", "@.S#@..S"]
+    broadcast(Regions.parseRegion(Regions.mirrored(text))?) => broadcast(Regions.parseRegion(text)?)
+
+verify broadcast law anUpsideDownRegionTakesAsLong
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo(), "@.S#S.@", "@.S#@..S"]
+    broadcast(Regions.parseRegion(Regions.flipped(text))?) => broadcast(Regions.parseRegion(text)?)
+
+verify broadcast law noRobotArrivesBeforeItCouldWalkThere
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo(), "@.S#@..S"]
+    broadcast(Regions.parseRegion(text)?)? >= longestWalk(Pairing.costsOf(Regions.parseRegion(text)?), 0) => true
+
+verify broadcast law fewerRobotsNeverNeedMore
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo(), "@.S#@..S"]
+    broadcast(withoutFirst(Regions.parseRegion(text)?))? <= broadcast(Regions.parseRegion(text)?)? => true
+
+fn apart(region: Region) -> Result<Region, String>
+    ? "Rejects regions where two robots could meet."
+    match crowded(region.open, region.robots, region.robots)
+        true -> Result.Err("two robots share a maze, and nothing says how they would get past each other")
+        false -> Result.Ok(region)
+
+verify apart
+    apart(Region(open = {}, robots = [], shelters = [])) => Result.Ok(Region(open = {}, robots = [], shelters = []))
+    apart(Regions.parseRegion("@S@S")?) => Result.Err("two robots share a maze, and nothing says how they would get past each other")
+
+fn crowded(open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, pending: List<Tuple<Int, Int>>) -> Bool
+    ? "Whether a robot from pending can walk to another robot."
+    match pending
+        [] -> false
+        [robot, ..rest] -> match standing(Regions.distancesFrom(open, robot), robots, 0) > 1
+            true -> true
+            false -> crowded(open, robots, rest)
+
+verify crowded
+    crowded({}, [], []) => false
+    crowded({(0, 0) => "@", (0, 1) => "@"}, [(0, 0), (0, 1)], [(0, 0), (0, 1)]) => true
+    crowded({(0, 0) => "@", (0, 2) => "@"}, [(0, 0), (0, 2)], [(0, 0), (0, 2)]) => false
+
+fn standing(reachable: Map<Tuple<Int, Int>, Int>, robots: List<Tuple<Int, Int>>, count: Int) -> Int
+    ? "How many robots stand on the reachable tiles."
+    match robots
+        [] -> count
+        [robot, ..rest] -> match Map.has(reachable, robot)
+            true -> standing(reachable, rest, count + 1)
+            false -> standing(reachable, rest, count)
+
+verify standing
+    standing({(0, 0) => 0}, [], 2) => 2
+    standing({(0, 0) => 0}, [(0, 0), (5, 5)], 0) => 1
+
+fn searched(maze: Maze, bound: Int, buckets: Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>, best: Map<List<Tuple<Int, Int>>, Int>) -> Result<Int, String>
+    ? "A* over where all the robots stand: positions wait in the bucket of instructions so far plus the estimate of those still needed, and bound is the bucket being emptied."
+    match Map.get(buckets, bound)
+        Option.None -> match Map.len(buckets) == 0
+            true -> Result.Err("no instructions bring every robot into a shelter at once")
+            false -> searched(maze, bound + 1, buckets, best)
+        Option.Some([]) -> searched(maze, bound + 1, Map.remove(buckets, bound), best)
+        Option.Some([(sent, robots), ..rest]) -> popped(maze, bound, Map.set(buckets, bound, rest), best, sent, robots)
+
+verify searched
+    searched(oneStep(), 0, {}, {}) => Result.Err("no instructions bring every robot into a shelter at once")
+    searched(oneStep(), 0, {1 => [(0, [(0, 0)])]}, {[(0, 0)] => 0}) => Result.Ok(1)
+    searched(oneStep(), 3, {3 => []}, {}) => Result.Err("no instructions bring every robot into a shelter at once")
+
+fn popped(maze: Maze, bound: Int, buckets: Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>, best: Map<List<Tuple<Int, Int>>, Int>, sent: Int, robots: List<Tuple<Int, Int>>) -> Result<Int, String>
+    ? "Finishes when every robot is sheltered, skips positions since reached with fewer instructions, and otherwise sends the next instruction."
+    match sheltered(maze.open, robots)
+        true -> Result.Ok(sent)
+        false -> match Map.get(best, robots) == Option.Some(sent)
+            true -> tried(maze, bound, buckets, best, sent + 1, robots, [(-1, 0), (1, 0), (0, -1), (0, 1)])
+            false -> searched(maze, bound, buckets, best)
+
+verify popped
+    popped(oneStep(), 0, {}, {}, 4, [(0, 1)]) => Result.Ok(4)
+    popped(oneStep(), 0, {}, {[(0, 0)] => 1}, 3, [(0, 0)]) => Result.Err("no instructions bring every robot into a shelter at once")
+    popped(oneStep(), 1, {}, {[(0, 0)] => 0}, 0, [(0, 0)]) => Result.Ok(1)
+
+fn tried(maze: Maze, bound: Int, buckets: Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>, best: Map<List<Tuple<Int, Int>>, Int>, sent: Int, robots: List<Tuple<Int, Int>>, steps: List<Tuple<Int, Int>>) -> Result<Int, String>
+    ? "Sends each remaining instruction to the robots; sent counts the instructions including it."
+    match steps
+        [] -> searched(maze, bound, buckets, best)
+        [step, ..more] -> queued(maze, bound, buckets, best, sent, robots, more, pushed(maze.open, robots, step, []))
+
+verify tried
+    tried(oneStep(), 0, {}, {}, 1, [], []) => Result.Err("no instructions bring every robot into a shelter at once")
+    tried(oneStep(), 1, {}, {}, 1, [(0, 0)], [(0, 1)]) => Result.Ok(1)
+
+fn queued(maze: Maze, bound: Int, buckets: Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>, best: Map<List<Tuple<Int, Int>>, Int>, sent: Int, robots: List<Tuple<Int, Int>>, steps: List<Tuple<Int, Int>>, after: List<Tuple<Int, Int>>) -> Result<Int, String>
+    ? "Queues the positions after an instruction, unless they were reached with as few instructions before or can never all be sheltered."
+    match improves(best, after, sent)
+        true -> tried(maze, bound, filed(buckets, sent + farthest(maze.toShelter, after, 0), sent, after), Map.set(best, after, sent), sent, robots, steps)
+        false -> tried(maze, bound, buckets, best, sent, robots, steps)
+
+verify queued
+    queued(oneStep(), 0, {}, {[(0, 0)] => 1}, 1, [(0, 0)], [], [(0, 0)]) => Result.Err("no instructions bring every robot into a shelter at once")
+    queued(oneStep(), 1, {}, {}, 1, [(0, 0)], [], [(0, 1)]) => Result.Ok(1)
+
+fn improves(best: Map<List<Tuple<Int, Int>>, Int>, robots: List<Tuple<Int, Int>>, sent: Int) -> Bool
+    ? "Whether sent instructions reach these positions faster than any way found before."
+    match Map.get(best, robots)
+        Option.None -> true
+        Option.Some(known) -> sent < known
+
+verify improves
+    improves({}, [(0, 0)], 3) => true
+    improves({[(0, 0)] => 3}, [(0, 0)], 3) => false
+    improves({[(0, 0)] => 4}, [(0, 0)], 3) => true
+
+fn filed(buckets: Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>, estimate: Int, sent: Int, robots: List<Tuple<Int, Int>>) -> Map<Int, List<Tuple<Int, List<Tuple<Int, Int>>>>>
+    ? "Puts positions reached with sent instructions into the bucket of their estimate."
+    match Map.get(buckets, estimate)
+        Option.None -> Map.set(buckets, estimate, [(sent, robots)])
+        Option.Some(waiting) -> Map.set(buckets, estimate, List.prepend((sent, robots), waiting))
+
+verify filed
+    filed({}, 5, 2, [(0, 0)]) => {5 => [(2, [(0, 0)])]}
+    filed({5 => [(1, [(1, 1)])]}, 5, 2, [(0, 0)]) => {5 => [(2, [(0, 0)]), (1, [(1, 1)])]}
+
+fn farthest(toShelter: Map<Tuple<Int, Int>, Int>, robots: List<Tuple<Int, Int>>, worst: Int) -> Int
+    ? "The longest walk any robot still has to a shelter; no instruction brings a robot more than one step closer."
+    match robots
+        [] -> worst
+        [robot, ..rest] -> match Map.get(toShelter, robot)
+            Option.Some(distance) -> farthest(toShelter, rest, larger(worst, distance))
+            Option.None -> farthest(toShelter, rest, worst)
+
+verify farthest
+    farthest({}, [], 2) => 2
+    farthest({(0, 0) => 4, (1, 1) => 1}, [(0, 0), (1, 1), (9, 9)], 0) => 4
+
+fn pushed(open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, step: Tuple<Int, Int>, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "Every robot moved one step, except those that would walk into a crystal."
+    match robots
+        [] -> List.reverse(done)
+        [robot, ..rest] -> pushed(open, rest, step, List.prepend(blocked(open, robot, Regions.moved(robot, step)), done))
+
+verify pushed
+    pushed({}, [], (0, 1), [(9, 9)]) => [(9, 9)]
+    pushed({(0, 0) => "@", (0, 1) => ".", (2, 0) => "@"}, [(0, 0), (2, 0)], (0, 1), []) => [(0, 1), (2, 0)]
+
+fn blocked(open: Map<Tuple<Int, Int>, String>, from: Tuple<Int, Int>, to: Tuple<Int, Int>) -> Tuple<Int, Int>
+    ? "Where a robot ends up: on to, unless to is a crystal."
+    match Map.has(open, to)
+        true -> to
+        false -> from
+
+verify blocked
+    blocked({(0, 1) => "."}, (0, 0), (0, 1)) => (0, 1)
+    blocked({(0, 1) => "."}, (0, 0), (1, 0)) => (0, 0)
+
+fn sheltered(open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>) -> Bool
+    ? "Whether every robot stands in a shelter."
+    match robots
+        [] -> true
+        [robot, ..rest] -> match Map.get(open, robot) == Option.Some("S")
+            true -> sheltered(open, rest)
+            false -> false
+
+verify sheltered
+    sheltered({}, []) => true
+    sheltered({(0, 0) => "S", (0, 1) => "@"}, [(0, 0)]) => true
+    sheltered({(0, 0) => "S", (0, 1) => "@"}, [(0, 0), (0, 1)]) => false
+
+// ---- Spec helpers -----------------------------------------------------------
+
+fn replayed(open: Map<Tuple<Int, Int>, String>, robots: List<Tuple<Int, Int>>, instructions: List<String>) -> Result<List<Tuple<Int, Int>>, String>
+    ? "Spec helper: where the robots stand after the instructions U, D, L and R, each sent to all of them."
+    match instructions
+        [] -> Result.Ok(robots)
+        [instruction, ..rest] -> replayed(open, pushed(open, robots, direction(instruction)?, []), rest)
+
+verify replayed
+    replayed({}, [(0, 0)], []) => Result.Ok([(0, 0)])
+    replayed({(0, 0) => "@", (0, 1) => "S"}, [(0, 0)], ["R", "U"]) => Result.Ok([(0, 1)])
+    replayed({}, [(0, 0)], ["X"]) => Result.Err("not an instruction: 'X'")
+
+verify replayed law thePuzzlesInstructionsShelterEveryRobot
+    given text: String = [Regions.exampleOne(), Regions.exampleTwo(), Regions.exampleThree()]
+    sheltered(Regions.parseRegion(text)?.open, replayed(Regions.parseRegion(text)?.open, Regions.parseRegion(text)?.robots, String.chars(puzzleInstructions(text)))?) => true
+
+fn direction(instruction: String) -> Result<Tuple<Int, Int>, String>
+    ? "Spec helper: the step an instruction letter stands for."
+    match instruction
+        "U" -> Result.Ok((-1, 0))
+        "D" -> Result.Ok((1, 0))
+        "L" -> Result.Ok((0, -1))
+        "R" -> Result.Ok((0, 1))
+        _ -> Result.Err("not an instruction: '{instruction}'")
+
+verify direction
+    direction("U") => Result.Ok((-1, 0))
+    direction("D") => Result.Ok((1, 0))
+    direction("L") => Result.Ok((0, -1))
+    direction("R") => Result.Ok((0, 1))
+    direction("?") => Result.Err("not an instruction: '?'")
+
+fn puzzleInstructions(text: String) -> String
+    ? "Spec helper: the broadcast the puzzle gives for each example region; 21, 16 and 34 instructions."
+    match text == Regions.exampleOne()
+        true -> "RRRRDLLLLDDDDRRUURRDD"
+        false -> match text == Regions.exampleTwo()
+            true -> "DDRRRRDDLLDRDRRR"
+            false -> "RRRLDLLDDDDRRDDRRRRUULLLUURRRRDDDD"
+
+verify puzzleInstructions
+    String.len(puzzleInstructions(Regions.exampleOne())) => 21
+    String.len(puzzleInstructions(Regions.exampleTwo())) => 16
+    String.len(puzzleInstructions(Regions.exampleThree())) => 34
+
+fn longestWalk(rows: List<List<Option<Int>>>, best: Int) -> Int
+    ? "Spec helper: the longest walk any robot has to its nearest shelter, from the part 1 distances."
+    match rows
+        [] -> best
+        [row, ..rest] -> longestWalk(rest, larger(best, closest(row, 1000000000)))
+
+verify longestWalk
+    longestWalk([], 4) => 4
+    longestWalk([[Option.Some(3), Option.Some(9)], [Option.None, Option.Some(5)]], 0) => 5
+
+fn closest(row: List<Option<Int>>, best: Int) -> Int
+    ? "Spec helper: the shortest distance in a row."
+    match row
+        [] -> best
+        [Option.Some(distance), ..rest] -> closest(rest, smaller(best, distance))
+        [Option.None, ..rest] -> closest(rest, best)
+
+verify closest
+    closest([], 7) => 7
+    closest([Option.None, Option.Some(3), Option.Some(5)], 9) => 3
+
+fn larger(a: Int, b: Int) -> Int
+    ? "The larger of two numbers."
+    match a < b
+        true -> b
+        false -> a
+
+verify larger
+    larger(2, 5) => 5
+    larger(5, 2) => 5
+
+fn smaller(a: Int, b: Int) -> Int
+    ? "Spec helper: the smaller of two numbers."
+    match a < b
+        true -> a
+        false -> b
+
+verify smaller
+    smaller(2, 5) => 2
+    smaller(5, 2) => 2
+
+fn oneStep() -> Maze
+    ? "Spec helper: a maze where one robot is one step from its shelter."
+    Maze(open = {(0, 0) => "@", (0, 1) => "S"}, toShelter = {(0, 0) => 1, (0, 1) => 0})
+
+fn withoutFirst(region: Region) -> Region
+    ? "Spec helper: the region with its first robot taken out."
+    match region.robots
+        [] -> region
+        [_, ..rest] -> Region.update(region, robots = rest)
+
+verify withoutFirst
+    withoutFirst(Region(open = {}, robots = [], shelters = [])) => Region(open = {}, robots = [], shelters = [])
+    withoutFirst(Region(open = {}, robots = [(0, 0), (1, 1)], shelters = [])) => Region(open = {}, robots = [(1, 1)], shelters = [])
