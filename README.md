@@ -30,6 +30,7 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 8 | [Word Pass](https://adventofcode.com/2026/day/8) | ⭐⭐ | [day08/main.av](day08/main.av) |
 | 9 | [Peaceful Parlor](https://adventofcode.com/2026/day/9) | ⭐⭐ | [day09/main.av](day09/main.av) |
 | 10 | [Icy Expanse](https://adventofcode.com/2026/day/10) | ⭐⭐ | [day10/main.av](day10/main.av) |
+| 11 | [Sprawling Warehouse](https://adventofcode.com/2026/day/11) | ⭐ | [day11/main.av](day11/main.av) |
 
 ## Running
 

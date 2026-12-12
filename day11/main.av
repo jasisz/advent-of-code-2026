@@ -1,0 +1,200 @@
+module Day11
+    intent =
+        "Advent of Code 2026, day 11: Sprawling Warehouse."
+        "Runs the warehouse logistics software, a list of accumulator instructions that may each be guarded by a comparison, on an item number to find where the item is stored."
+    exposes [Operation, Condition, Instruction, parseProgram, run, solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+
+type Operation
+    Add(Int)
+    SubtractFrom(Int)
+
+type Condition
+    Always
+    Below(Int)
+    Above(Int)
+
+record Instruction
+    operation: Operation
+    condition: Condition
+
+// ---- Parsing ----------------------------------------------------------------
+
+fn parseProgram(text: String) -> Result<List<Instruction>, String>
+    ? "Every instruction of the program, top first; blank lines are skipped."
+    parsedLines(String.split(String.trim(text), "\n"), [])
+
+verify parseProgram
+    parseProgram("acc = acc + 48 if acc < 460\nacc = 1538 - acc\n") => Result.Ok([Instruction(operation = Operation.Add(48), condition = Condition.Below(460)), Instruction(operation = Operation.SubtractFrom(1538), condition = Condition.Always)])
+    parseProgram("") => Result.Ok([])
+    parseProgram("acc = acc * 2") => Result.Err("not an instruction: 'acc = acc * 2'")
+
+fn parsedLines(lines: List<String>, done: List<Instruction>) -> Result<List<Instruction>, String>
+    ? "Parses the lines one by one, keeping their order."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [line, ..rest] -> match String.trim(line)
+            "" -> parsedLines(rest, done)
+            _ -> parsedLines(rest, List.prepend(parseInstruction(line)?, done))
+
+verify parsedLines
+    parsedLines([], []) => Result.Ok([])
+    parsedLines(["", "acc = 1 - acc"], []) => Result.Ok([Instruction(operation = Operation.SubtractFrom(1), condition = Condition.Always)])
+    parsedLines(["acc = acc"], []) => Result.Err("not an instruction: 'acc = acc'")
+
+fn parseInstruction(line: String) -> Result<Instruction, String>
+    ? "One line: acc = acc + X or acc = X - acc, optionally followed by if acc < Y or if acc > Y."
+    match String.split(String.trim(line), " ")
+        ["acc", "=", "acc", "+", x, ..guard] -> guarded(Operation.Add(number(x)?), guard, line)
+        ["acc", "=", x, "-", "acc", ..guard] -> guarded(Operation.SubtractFrom(number(x)?), guard, line)
+        _ -> Result.Err("not an instruction: '{line}'")
+
+verify parseInstruction
+    parseInstruction("acc = acc + -3") => Result.Ok(Instruction(operation = Operation.Add(-3), condition = Condition.Always))
+    parseInstruction("acc = 93 - acc if acc > -5") => Result.Ok(Instruction(operation = Operation.SubtractFrom(93), condition = Condition.Above(-5)))
+    parseInstruction("acc = acc + x") => Result.Err("not a number: 'x'")
+    parseInstruction("acc = acc - 3") => Result.Err("not an instruction: 'acc = acc - 3'")
+    parseInstruction("") => Result.Err("not an instruction: ''")
+
+fn guarded(operation: Operation, guard: List<String>, line: String) -> Result<Instruction, String>
+    ? "The operation together with the condition written after it, if any."
+    match guard
+        [] -> Result.Ok(Instruction(operation = operation, condition = Condition.Always))
+        ["if", "acc", "<", y] -> Result.Ok(Instruction(operation = operation, condition = Condition.Below(number(y)?)))
+        ["if", "acc", ">", y] -> Result.Ok(Instruction(operation = operation, condition = Condition.Above(number(y)?)))
+        _ -> Result.Err("not an instruction: '{line}'")
+
+verify guarded
+    guarded(Operation.Add(1), [], "l") => Result.Ok(Instruction(operation = Operation.Add(1), condition = Condition.Always))
+    guarded(Operation.Add(1), ["if", "acc", "<", "7"], "l") => Result.Ok(Instruction(operation = Operation.Add(1), condition = Condition.Below(7)))
+    guarded(Operation.Add(1), ["if", "acc", ">", "7"], "l") => Result.Ok(Instruction(operation = Operation.Add(1), condition = Condition.Above(7)))
+    guarded(Operation.Add(1), ["if", "acc", "=", "7"], "l") => Result.Err("not an instruction: 'l'")
+
+fn number(text: String) -> Result<Int, String>
+    ? "A whole number, possibly negative."
+    match Int.fromString(text)
+        Result.Ok(value) -> Result.Ok(value)
+        Result.Err(_) -> Result.Err("not a number: '{text}'")
+
+verify number
+    number("-42") => Result.Ok(-42)
+    number("") => Result.Err("not a number: ''")
+
+// ---- Running ----------------------------------------------------------------
+
+fn run(program: List<Instruction>, acc: Int) -> Int
+    ? "The accumulator after every instruction has run, top to bottom, starting from acc."
+    match program
+        [] -> acc
+        [instruction, ..rest] -> run(rest, step(instruction, acc))
+
+verify run
+    run([], 7) => 7
+    run(parseProgram(example())?, 2026) => 3545
+    run([Instruction(operation = Operation.Add(10), condition = Condition.Below(100)), Instruction(operation = Operation.Add(10), condition = Condition.Below(100))], 90) => 100
+    run([Instruction(operation = Operation.Add(-3), condition = Condition.Always), Instruction(operation = Operation.SubtractFrom(93), condition = Condition.Always)], 11) => 85
+
+verify run law runningTwoProgramsInARowIsRunningThemJoined
+    given acc: Int = [-5, 0, 459, 460, 1055, 1056, 2026, 2384, 2385, 9999]
+    given split: Int = [0, 1, 4, 7, 12]
+    run(List.drop(parseProgram(example())?, split), run(List.take(parseProgram(example())?, split), acc)) => run(parseProgram(example())?, acc)
+
+verify run law subtractingFromTheSameNumberTwiceUndoesIt
+    given acc: Int = [-1000000000000000, -1, 0, 1, 2026, 1000000000000000]
+    given x: Int = [-7, 0, 1538, 114931071881516]
+    run([Instruction(operation = Operation.SubtractFrom(x), condition = Condition.Always), Instruction(operation = Operation.SubtractFrom(x), condition = Condition.Always)], acc) => acc
+
+verify step law aConditionThatFailsChangesNothing
+    given acc: Int = [-5, 0, 2026]
+    given operation: Operation = [Operation.Add(-3), Operation.Add(48), Operation.SubtractFrom(0), Operation.SubtractFrom(93)]
+    given bound: Int = [-100, -1, 0]
+    step(Instruction(operation = operation, condition = Condition.Below(acc + bound)), acc) => acc
+
+verify step law aConditionThatHoldsIsAsIfItWereNotThere
+    given acc: Int = [-5, 0, 2026]
+    given operation: Operation = [Operation.Add(-3), Operation.Add(48), Operation.SubtractFrom(0), Operation.SubtractFrom(93)]
+    given bound: Int = [1, 100]
+    step(Instruction(operation = operation, condition = Condition.Below(acc + bound)), acc) => applied(operation, acc)
+
+verify step law aboveIsBelowSeenUpsideDown
+    given acc: Int = [-5, 0, 2026]
+    given bound: Int = [-100, -1, 0, 1, 100]
+    given x: Int = [-3, 0, 48]
+    step(Instruction(operation = Operation.Add(x), condition = Condition.Above(bound)), acc) => 0 - step(Instruction(operation = Operation.Add(0 - x), condition = Condition.Below(0 - bound)), 0 - acc)
+
+fn step(instruction: Instruction, acc: Int) -> Int
+    ? "The accumulator after one instruction: unchanged when its condition does not hold."
+    match holds(instruction.condition, acc)
+        true -> applied(instruction.operation, acc)
+        false -> acc
+
+verify step
+    step(Instruction(operation = Operation.Add(10), condition = Condition.Below(100)), 90) => 100
+    step(Instruction(operation = Operation.Add(10), condition = Condition.Below(100)), 100) => 100
+
+fn holds(condition: Condition, acc: Int) -> Bool
+    ? "Whether the condition lets the instruction run."
+    match condition
+        Condition.Always -> true
+        Condition.Below(y) -> acc < y
+        Condition.Above(y) -> acc > y
+
+verify holds
+    holds(Condition.Always, 0) => true
+    holds(Condition.Below(5), 4) => true
+    holds(Condition.Below(5), 5) => false
+    holds(Condition.Above(5), 6) => true
+    holds(Condition.Above(5), 5) => false
+
+fn applied(operation: Operation, acc: Int) -> Int
+    ? "The accumulator after the operation itself."
+    match operation
+        Operation.Add(x) -> acc + x
+        Operation.SubtractFrom(x) -> x - acc
+
+verify applied
+    applied(Operation.Add(-3), 11) => 8
+    applied(Operation.SubtractFrom(93), 8) => 85
+
+// ---- The puzzle -------------------------------------------------------------
+
+fn example() -> String
+    ? "The logistics software from the puzzle's example."
+    "acc = acc + 48 if acc < 460\nacc = 1538 - acc\nacc = 2109 - acc if acc > 1055\nacc = acc + 513\nacc = acc + -8 if acc > 1554\nacc = 3937 - acc\nacc = 4773 - acc if acc > 2385\nacc = acc + 1 if acc > 2380\nacc = 4765 - acc if acc < 2382\nacc = acc + -1 if acc < 2384\nacc = 4769 - acc if acc < 2385\nacc = acc + -359\n"
+
+verify example
+    List.len(parseProgram(example())?) => 12
+
+fn solve(text: String) -> Result<Int, String>
+    ? "The location ID the software reports for pi, item number 2026."
+    Result.Ok(run(parseProgram(text)?, 2026))
+
+verify solve
+    solve(example()) => Result.Ok(3545)
+    solve("acc = acc + 1 if acc ? 3") => Result.Err("not an instruction: 'acc = acc + 1 if acc ? 3'")
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the logistics software and prints where pi is stored."
+    ! [Args.get, Console.print, Disk.readText]
+    text = Disk.readText(inputPath(Args.get()))?
+    Result.Ok(Console.print("Part 1: {shown(solve(text))}"))
+
+fn shown(answer: Result<Int, String>) -> String
+    ? "The answer, or why there is none."
+    match answer
+        Result.Ok(value) -> "{value}"
+        Result.Err(why) -> why
+
+verify shown
+    shown(Result.Ok(7)) => "7"
+    shown(Result.Err("no")) => "no"
