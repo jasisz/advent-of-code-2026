@@ -1,0 +1,422 @@
+module Reach
+    intent =
+        "Advent of Code 2026, day 11: running the logistics software backwards."
+        "Counts how many location IDs the software turns into a given item number, when there are far too many of them to list."
+    exposes [howMany]
+    effects []
+    depends [Logistics]
+
+decision CountHowManyLocationsReachEachValue
+    date = "2026-12-11"
+    reason =
+        "Every operation is a bijection, so the locations behind one item number are finite, and pulling the item back through the program finds them; but every folding instruction doubles them, and on the input they pass 700000 a little before halfway."
+        "So the program runs forward instead, on every location at once, keeping for each value how many locations have reached it: a count that only changes at a few places, kept as a map from each such place to the change there."
+        "A guarded instruction cuts each run of equal counts at one bound and moves or mirrors one side, so the places of change grow slowly instead of doubling."
+        "Locations further out than the item plus every X together never come back to it, because no instruction brings acc closer to zero by more than its X; bound is that distance."
+    chosen = "CountHowManyLocationsReachEachValue"
+    rejected = ["PullTheItemBackThroughTheProgram", "TryEveryLocation"]
+    impacts = [howMany, bound]
+
+// ---- Counting forward -------------------------------------------------------
+
+fn howMany(program: List<Instruction>, item: Int) -> Int
+    ? "How many location IDs the program turns into item."
+    countAt(Map.entries(reached(program, bound(program, item))), item, 0)
+
+verify howMany
+    howMany([], 7) => 1
+    howMany(Logistics.parseProgram(Logistics.example())?, 2026) => 40
+    howMany(Logistics.parseProgram("acc = 5 - acc if acc > 0")?, 3) => 1
+    howMany(Logistics.parseProgram("acc = 5 - acc if acc > 0")?, 5) => 0
+    howMany(Logistics.parseProgram("acc = 0 - acc if acc < 0")?, 5) => 2
+
+verify howMany law countingForwardFindsAsManyAsPullingBack
+    given item: Int = [2026, 3545, 0, -7, 412, 1000, 2380, 2385, 4000]
+    howMany(Logistics.parseProgram(Logistics.example())?, item) => size(Map.entries(locations(Logistics.parseProgram(Logistics.example())?, item)), 0)
+
+fn reached(program: List<Instruction>, reach: Int) -> Map<Int, Int>
+    ? "For every value, how many locations from -reach to reach the program turns into it, as the places where that count changes."
+    forward(program, {(0 - reach) => 1, (reach + 1) => -1})
+
+verify reached
+    reached([], 2) => {-2 => 1, 3 => -1}
+    reached(Logistics.parseProgram("acc = 0 - acc if acc < 0")?, 2) => {0 => 1, 1 => 1, 3 => -2}
+
+verify reached law noLocationIsLostOrGained
+    given reach: Int = [0, 1, 100, 5000]
+    given text: String = [Logistics.example(), "acc = 0 - acc if acc < 0", "acc = 7 - acc if acc > 3\nacc = acc + -2 if acc < 1"]
+    mass(Map.entries(reached(Logistics.parseProgram(text)?, reach)), 0, 0) => 2 * reach + 1
+
+fn forward(program: List<Instruction>, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "The counts after every instruction has run on every value."
+    match program
+        [] -> counts
+        [instruction, ..rest] -> forward(rest, stepped(instruction, counts))
+
+verify forward
+    forward([], {0 => 1}) => {0 => 1}
+    forward([Instruction(operation = Operation.Add(2), condition = Condition.Always)], {0 => 1, 2 => -1}) => {2 => 1, 4 => -1}
+
+fn stepped(instruction: Instruction, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "The counts after one instruction has run on every value."
+    carried(instruction, levels(Map.entries(counts), 0, []), {})
+
+verify stepped
+    stepped(Instruction(operation = Operation.SubtractFrom(10), condition = Condition.Below(5)), {0 => 1, 10 => -1}) => {5 => 1, 6 => 1, 10 => -1, 11 => -1}
+
+fn levels(changes: List<Tuple<Int, Int>>, count: Int, done: List<Tuple<Int, Int, Int>>) -> List<Tuple<Int, Int, Int>>
+    ? "The runs of values with the same count, first value, last value and count, skipping those no location reaches."
+    match changes
+        [] -> List.reverse(done)
+        [(at, change), ..rest] -> levelFrom(at, count + change, rest, done)
+
+verify levels
+    levels([], 0, []) => []
+    levels([(0, 1), (3, 1), (5, -2)], 0, []) => [(0, 2, 1), (3, 4, 2)]
+    levels([(0, 1), (3, -1), (5, 1), (6, -1)], 0, []) => [(0, 2, 1), (5, 5, 1)]
+
+fn levelFrom(at: Int, count: Int, changes: List<Tuple<Int, Int>>, done: List<Tuple<Int, Int, Int>>) -> List<Tuple<Int, Int, Int>>
+    ? "Ends the run that starts at at, where the next change is, then reads the rest."
+    match changes
+        [] -> List.reverse(done)
+        [(next, _), .._] -> match count == 0
+            true -> levels(changes, count, done)
+            false -> levels(changes, count, List.prepend((at, next - 1, count), done))
+
+verify levelFrom
+    levelFrom(0, 1, [], [(9, 9, 9)]) => [(9, 9, 9)]
+    levelFrom(0, 0, [(3, 1)], []) => []
+    levelFrom(0, 1, [(3, -1)], []) => [(0, 2, 1)]
+
+fn carried(instruction: Instruction, pending: List<Tuple<Int, Int, Int>>, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "Adds each run to the counts: the part the condition leaves alone where it was, and the part it holds on moved by the operation."
+    match pending
+        [] -> counts
+        [(low, high, count), ..rest] -> carried(instruction, rest, counted(movedFrom(instruction, low, high), count, counted(leftAlone(instruction.condition, low, high), count, counts)))
+
+verify carried
+    carried(Instruction(operation = Operation.Add(1), condition = Condition.Always), [], {}) => {}
+    carried(Instruction(operation = Operation.Add(1), condition = Condition.Above(0)), [(-2, 2, 3)], {}) => {-2 => 3, 1 => -3, 2 => 3, 4 => -3}
+
+fn movedFrom(instruction: Instruction, low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "Where the values from low to high on which the condition holds end up, lowest first."
+    match holding(instruction.condition, low, high)
+        Option.None -> Option.None
+        Option.Some((from, to)) -> Option.Some(sorted(Logistics.applied(instruction.operation, from), Logistics.applied(instruction.operation, to)))
+
+verify movedFrom
+    movedFrom(Instruction(operation = Operation.SubtractFrom(10), condition = Condition.Below(5)), 0, 9) => Option.Some((6, 10))
+    movedFrom(Instruction(operation = Operation.Add(1), condition = Condition.Above(9)), 0, 9) => Option.None
+
+fn holding(condition: Condition, low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "The values from low to high on which the condition holds."
+    match condition
+        Condition.Always -> span(low, high)
+        Condition.Below(y) -> span(low, Int.min(high, y - 1))
+        Condition.Above(y) -> span(Int.max(low, y + 1), high)
+
+verify holding
+    holding(Condition.Always, 0, 9) => Option.Some((0, 9))
+    holding(Condition.Below(5), 0, 9) => Option.Some((0, 4))
+    holding(Condition.Above(5), 0, 9) => Option.Some((6, 9))
+    holding(Condition.Below(0), 0, 9) => Option.None
+
+verify holding law aRunSplitsIntoWhatMovesAndWhatStays
+    given condition: Condition = [Condition.Always, Condition.Below(-1), Condition.Below(3), Condition.Below(40), Condition.Above(-1), Condition.Above(3), Condition.Above(40)]
+    given low: Int = [0, 3, 7]
+    given width: Int = [0, 1, 20]
+    widthOf(holding(condition, low, low + width)) + widthOf(leftAlone(condition, low, low + width)) => width + 1
+
+fn counted(values: Option<Tuple<Int, Int>>, count: Int, counts: Map<Int, Int>) -> Map<Int, Int>
+    ? "The counts with count more locations on every value from the first to the last, if there are any."
+    match values
+        Option.None -> counts
+        Option.Some((low, high)) -> changed(changed(counts, low, count), high + 1, 0 - count)
+
+verify counted
+    counted(Option.None, 2, {1 => 2}) => {1 => 2}
+    counted(Option.Some((5, 6)), 2, {1 => 2, 7 => 1}) => {1 => 2, 5 => 2, 7 => -1}
+
+fn changed(counts: Map<Int, Int>, at: Int, by: Int) -> Map<Int, Int>
+    ? "The counts with the change at at moved by by; a change of zero is no change and is dropped."
+    match Map.get(counts, at)
+        Option.None -> Map.set(counts, at, by)
+        Option.Some(change) -> match change + by
+            0 -> Map.remove(counts, at)
+            total -> Map.set(counts, at, total)
+
+verify changed
+    changed({}, 3, 1) => {3 => 1}
+    changed({3 => 1}, 3, 1) => {3 => 2}
+    changed({3 => 1}, 3, -1) => {}
+
+fn countAt(changes: List<Tuple<Int, Int>>, value: Int, count: Int) -> Int
+    ? "How many locations reach value: every change at or before it, added up."
+    match changes
+        [] -> count
+        [(at, change), ..rest] -> match at <= value
+            true -> countAt(rest, value, count + change)
+            false -> count
+
+verify countAt
+    countAt([], 5, 0) => 0
+    countAt([(0, 1), (3, 1), (5, -2)], 4, 0) => 2
+    countAt([(0, 1), (3, 1), (5, -2)], 5, 0) => 0
+
+// ---- How far out to look ----------------------------------------------------
+
+fn bound(program: List<Instruction>, item: Int) -> Int
+    ? "How far from zero a location can be and still become item: the item's own distance plus every X of the program."
+    reachOf(program, Int.abs(item))
+
+verify bound
+    bound([], -7) => 7
+    bound(Logistics.parseProgram("acc = acc + -3 if acc < 5\nacc = 10 - acc")?, 2) => 15
+
+verify bound law aLocationFurtherOutNeverBecomesTheItem
+    given item: Int = [-7, 0, 2026, 3545]
+    given beyond: Int = [1, 2, 1000]
+    given side: Int = [-1, 1]
+    Int.abs(Logistics.run(Logistics.parseProgram(Logistics.example())?, side * (bound(Logistics.parseProgram(Logistics.example())?, item) + beyond))) > Int.abs(item) => true
+
+fn reachOf(program: List<Instruction>, total: Int) -> Int
+    ? "Adds the size of every X to total."
+    match program
+        [] -> total
+        [instruction, ..rest] -> reachOf(rest, total + Int.abs(amount(instruction.operation)))
+
+verify reachOf
+    reachOf([], 4) => 4
+    reachOf([Instruction(operation = Operation.Add(-3), condition = Condition.Always)], 4) => 7
+
+fn amount(operation: Operation) -> Int
+    ? "The X of the operation."
+    match operation
+        Operation.Add(x) -> x
+        Operation.SubtractFrom(x) -> x
+
+verify amount
+    amount(Operation.Add(-3)) => -3
+    amount(Operation.SubtractFrom(9)) => 9
+
+// ---- Pulling the item back (spec) -------------------------------------------
+
+fn locations(program: List<Instruction>, item: Int) -> Map<Int, Int>
+    ? "Every location ID the program turns into item, as runs of consecutive IDs: first ID to last."
+    backward(List.reverse(program), {item => item})
+
+verify locations
+    locations([], 7) => {7 => 7}
+    locations(Logistics.parseProgram("acc = 5 - acc if acc > 0")?, 3) => {2 => 2}
+    locations(Logistics.parseProgram("acc = acc + 10 if acc < 0")?, 5) => {-5 => -5, 5 => 5}
+    locations(Logistics.parseProgram("acc = acc + 10 if acc < 0")?, -5) => {-15 => -15}
+
+verify locations law everyLocationFoundLeadsToTheItem
+    given item: Int = [2026, 3545, 0, -7, 1000, 2380, 4000]
+    allLeadTo(Logistics.parseProgram(Logistics.example())?, listed(Map.entries(locations(Logistics.parseProgram(Logistics.example())?, item)), []), item) => true
+
+verify locations law everyLocationIsFoundBehindItsOwnItem
+    given location: Int = [-100000, -1, 0, 411, 412, 413, 459, 460, 1055, 1056, 2026, 2380, 2385, 2386, 4773, 99999]
+    found(Map.entries(locations(Logistics.parseProgram(Logistics.example())?, Logistics.run(Logistics.parseProgram(Logistics.example())?, location))), location) => true
+
+verify locations law aProgramWithoutConditionsHasOneLocationPerItem
+    given item: Int = [-3, 0, 2026]
+    given text: String = ["acc = acc + 48", "acc = acc + 48\nacc = 1538 - acc", "acc = 1 - acc\nacc = 2 - acc\nacc = acc + -9"]
+    size(Map.entries(locations(Logistics.parseProgram(text)?, item)), 0) => 1
+
+verify locations law theExamplesLocationsAreTheOnesListed
+    given item: Int = [2026]
+    listed(Map.entries(locations(Logistics.parseProgram(Logistics.example())?, item)), []) => [412, 415, 416, 421, 422, 423, 424, 429, 430, 433, 438, 441, 442, 447, 448, 449, 450, 455, 456, 459, 460, 463, 464, 469, 470, 471, 472, 477, 478, 481, 486, 489, 490, 495, 496, 497, 498, 503, 504, 507]
+
+fn backward(reversed: List<Instruction>, wanted: Map<Int, Int>) -> Map<Int, Int>
+    ? "The values that lead to wanted through the instructions, given last first."
+    match reversed
+        [] -> wanted
+        [instruction, ..rest] -> backward(rest, preimage(instruction, wanted))
+
+verify backward
+    backward([], {1 => 2}) => {1 => 2}
+    backward([Instruction(operation = Operation.Add(2), condition = Condition.Always), Instruction(operation = Operation.Add(1), condition = Condition.Always)], {1 => 2}) => {-2 => -1}
+
+fn preimage(instruction: Instruction, wanted: Map<Int, Int>) -> Map<Int, Int>
+    ? "The values that one instruction turns into a value in wanted."
+    pulled(instruction, Map.entries(wanted), {})
+
+verify preimage
+    preimage(Instruction(operation = Operation.SubtractFrom(10), condition = Condition.Below(5)), {0 => 9}) => {1 => 4, 5 => 9}
+    preimage(Instruction(operation = Operation.Add(3), condition = Condition.Always), {0 => 9}) => {-3 => 6}
+
+fn pulled(instruction: Instruction, runs: List<Tuple<Int, Int>>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Adds, for each run, the part the instruction leaves alone and the part it brings there."
+    match runs
+        [] -> done
+        [(low, high), ..rest] -> pulled(instruction, rest, added(undoneWhere(instruction, low, high), added(leftAlone(instruction.condition, low, high), done)))
+
+verify pulled
+    pulled(Instruction(operation = Operation.Add(1), condition = Condition.Above(0)), [], {4 => 4}) => {4 => 4}
+    pulled(Instruction(operation = Operation.Add(1), condition = Condition.Above(0)), [(-2, 2)], {}) => {-2 => 0, 1 => 1}
+
+fn leftAlone(condition: Condition, low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "The values from low to high on which the condition does not hold, so they stay as they are."
+    match condition
+        Condition.Always -> Option.None
+        Condition.Below(y) -> span(Int.max(low, y), high)
+        Condition.Above(y) -> span(low, Int.min(high, y))
+
+verify leftAlone
+    leftAlone(Condition.Always, 0, 9) => Option.None
+    leftAlone(Condition.Below(5), 0, 9) => Option.Some((5, 9))
+    leftAlone(Condition.Above(5), 0, 9) => Option.Some((0, 5))
+    leftAlone(Condition.Above(5), 6, 9) => Option.None
+
+fn undoneWhere(instruction: Instruction, low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "The values on which the condition holds and the operation lands from low to high."
+    match undone(instruction.operation, low, high)
+        (from, to) -> match instruction.condition
+            Condition.Always -> span(from, to)
+            Condition.Below(y) -> span(from, Int.min(to, y - 1))
+            Condition.Above(y) -> span(Int.max(from, y + 1), to)
+
+verify undoneWhere
+    undoneWhere(Instruction(operation = Operation.Add(1), condition = Condition.Always), 0, 9) => Option.Some((-1, 8))
+    undoneWhere(Instruction(operation = Operation.Add(1), condition = Condition.Below(5)), 0, 9) => Option.Some((-1, 4))
+    undoneWhere(Instruction(operation = Operation.Add(1), condition = Condition.Above(5)), 0, 9) => Option.Some((6, 8))
+    undoneWhere(Instruction(operation = Operation.Add(1), condition = Condition.Above(8)), 0, 9) => Option.None
+
+fn undone(operation: Operation, low: Int, high: Int) -> Tuple<Int, Int>
+    ? "The values the operation takes onto low to high, lowest first."
+    match operation
+        Operation.Add(x) -> (low - x, high - x)
+        Operation.SubtractFrom(x) -> (x - high, x - low)
+
+verify undone
+    undone(Operation.Add(3), 0, 9) => (-3, 6)
+    undone(Operation.SubtractFrom(3), 0, 9) => (-6, 3)
+
+verify undone law undoingThenApplyingGivesTheRunBack
+    given operation: Operation = [Operation.Add(-3), Operation.Add(48), Operation.SubtractFrom(0), Operation.SubtractFrom(93)]
+    given low: Int = [-10, 0, 7]
+    given width: Int = [0, 1, 50]
+    sorted(Logistics.applied(operation, first(undone(operation, low, low + width))), Logistics.applied(operation, second(undone(operation, low, low + width)))) => (low, low + width)
+
+fn span(low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "The run from low to high, unless it is empty."
+    match low <= high
+        true -> Option.Some((low, high))
+        false -> Option.None
+
+verify span
+    span(1, 1) => Option.Some((1, 1))
+    span(2, 1) => Option.None
+
+fn added(extra: Option<Tuple<Int, Int>>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "The runs with one more, if there is one; runs never overlap, as no value leads to two."
+    match extra
+        Option.None -> done
+        Option.Some((low, high)) -> Map.set(done, low, high)
+
+verify added
+    added(Option.None, {1 => 2}) => {1 => 2}
+    added(Option.Some((5, 6)), {1 => 2}) => {1 => 2, 5 => 6}
+
+fn size(runs: List<Tuple<Int, Int>>, total: Int) -> Int
+    ? "How many values the runs hold together."
+    match runs
+        [] -> total
+        [(low, high), ..rest] -> size(rest, total + high - low + 1)
+
+verify size
+    size([], 3) => 3
+    size([(-2, 2), (7, 7)], 0) => 6
+
+fn listed(runs: List<Tuple<Int, Int>>, done: List<Int>) -> List<Int>
+    ? "Every value of the runs, lowest first, when the runs are given lowest first."
+    match runs
+        [] -> List.reverse(done)
+        [(low, high), ..rest] -> match low <= high
+            true -> listed(List.prepend((low + 1, high), rest), List.prepend(low, done))
+            false -> listed(rest, done)
+
+verify listed
+    listed([], [9]) => [9]
+    listed([(1, 3), (5, 5)], []) => [1, 2, 3, 5]
+
+fn allLeadTo(program: List<Instruction>, values: List<Int>, item: Int) -> Bool
+    ? "Whether the program turns every one of the values into item."
+    match values
+        [] -> true
+        [value, ..rest] -> match Logistics.run(program, value) == item
+            true -> allLeadTo(program, rest, item)
+            false -> false
+
+verify allLeadTo
+    allLeadTo([], [], 1) => true
+    allLeadTo([], [1, 1], 1) => true
+    allLeadTo([], [1, 2], 1) => false
+
+fn found(runs: List<Tuple<Int, Int>>, value: Int) -> Bool
+    ? "Whether one of the runs holds value."
+    match runs
+        [] -> false
+        [(low, high), ..rest] -> match Bool.and(value >= low, value <= high)
+            true -> true
+            false -> found(rest, value)
+
+verify found
+    found([], 1) => false
+    found([(0, 2), (5, 9)], 7) => true
+    found([(0, 2), (5, 9)], 3) => false
+
+fn sorted(a: Int, b: Int) -> Tuple<Int, Int>
+    ? "The two values, smaller first."
+    (Int.min(a, b), Int.max(a, b))
+
+verify sorted
+    sorted(2, 1) => (1, 2)
+    sorted(1, 2) => (1, 2)
+
+fn first(pair: Tuple<Int, Int>) -> Int
+    ? "The first of a pair."
+    match pair
+        (a, _) -> a
+
+verify first
+    first((1, 2)) => 1
+
+fn second(pair: Tuple<Int, Int>) -> Int
+    ? "The second of a pair."
+    match pair
+        (_, b) -> b
+
+verify second
+    second((1, 2)) => 2
+
+fn mass(changes: List<Tuple<Int, Int>>, count: Int, total: Int) -> Int
+    ? "How many locations the counts hold together."
+    match changes
+        [] -> total
+        [(at, change), ..rest] -> massFrom(at, count + change, rest, total)
+
+verify mass
+    mass([], 0, 4) => 4
+    mass([(0, 1), (3, 1), (5, -2)], 0, 0) => 7
+
+fn massFrom(at: Int, count: Int, changes: List<Tuple<Int, Int>>, total: Int) -> Int
+    ? "Adds the run that starts at at, then the rest."
+    match changes
+        [] -> total
+        [(next, _), .._] -> mass(changes, count, total + count * (next - at))
+
+verify massFrom
+    massFrom(0, 2, [], 5) => 5
+    massFrom(0, 2, [(3, -2)], 0) => 6
+
+fn widthOf(values: Option<Tuple<Int, Int>>) -> Int
+    ? "How many values from the first to the last, none if there are none."
+    match values
+        Option.None -> 0
+        Option.Some((low, high)) -> high - low + 1
+
+verify widthOf
+    widthOf(Option.None) => 0
+    widthOf(Option.Some((3, 5))) => 3
