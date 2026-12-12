@@ -1,0 +1,105 @@
+module Day12
+    intent =
+        "Advent of Code 2026, day 12: Unfathomable Workshop."
+        "Deploys room T recursively, expands it the given number of times, deploys every room on the result as it is, and finds the fewest steps from the left wall to the right one."
+    exposes [solve, main]
+    effects [Args.get, Console.print, Disk.readText]
+    depends [Rooms, Blocks, Drawn]
+
+// ---- The puzzle -------------------------------------------------------------
+
+fn solve(text: String, expansions: Int) -> Result<Int, String>
+    ? "The fewest steps across room T expanded that many times, then deployed as it is."
+    shortestCrossing(Map.get(blocksAt(Rooms.parseSchematic(text)?, expansions + 1)?, "T"))
+
+verify solve
+    solve(Rooms.example(), 0) => Result.Ok(40)
+    solve(Rooms.example(), 2) => Result.Ok(1168)
+    solve("", 0) => Result.Err("no room named 'T'")
+
+verify solve law theBlocksAgreeWithTheDrawnMap
+    given expansions: Int = [0, 1]
+    solve(Rooms.example(), expansions) => Drawn.crossingDrawn(Rooms.example(), expansions)
+
+verify solve law aMirroredWorkshopIsAsFarAcross
+    given expansions: Int = [0, 1, 2, 3, 4]
+    solve(Drawn.mirrored(Rooms.example()), expansions) => solve(Rooms.example(), expansions)
+
+verify solve law anUpsideDownWorkshopIsAsFarAcross
+    given expansions: Int = [0, 1, 2, 3, 4]
+    solve(Drawn.flipped(Rooms.example()), expansions) => solve(Rooms.example(), expansions)
+
+fn shortestCrossing(block: Option<Block>) -> Result<Int, String>
+    ? "The fewest steps across the block, if it is there and can be crossed."
+    match block
+        Option.None -> Result.Err("no room named 'T'")
+        Option.Some(found) -> match Blocks.crossing(found)
+            Option.None -> Result.Err("no way across")
+            Option.Some(steps) -> Result.Ok(steps)
+
+verify shortestCrossing
+    shortestCrossing(Option.None) => Result.Err("no room named 'T'")
+    shortestCrossing(Option.Some(Block(links = {}, width = 1))) => Result.Err("no way across")
+
+fn blocksAt(rooms: Map<String, Room>, level: Int) -> Result<Map<String, Block>, String>
+    ? "Every room type as a block level times deployed recursively, then as it is."
+    builtUp(rooms, level, mundaneAll(Map.entries(rooms), {}))
+
+verify blocksAt
+    blocksAt({}, 3) => Result.Ok({})
+
+fn builtUp(rooms: Map<String, Room>, levels: Int, blocks: Map<String, Block>) -> Result<Map<String, Block>, String>
+    ? "The blocks, levels more times deployed recursively."
+    match levels <= 0
+        true -> Result.Ok(blocks)
+        false -> builtUp(rooms, levels - 1, composedAll(Map.entries(rooms), blocks, {})?)
+
+verify builtUp
+    builtUp({}, 0, {}) => Result.Ok({})
+    builtUp({"a" => Room(plan = [["b"]], floor = {}, size = 1)}, 1, {}) => Result.Err("no room named 'b'")
+
+fn mundaneAll(rooms: List<Tuple<String, Room>>, done: Map<String, Block>) -> Map<String, Block>
+    ? "Every room deployed as it is."
+    match rooms
+        [] -> done
+        [(name, room), ..rest] -> mundaneAll(rest, Map.set(done, name, Blocks.mundane(room)))
+
+verify mundaneAll
+    mundaneAll([], {}) => {}
+    mundaneAll([("a", Room(plan = [], floor = {}, size = 1))], {}) => {"a" => Block(links = {}, width = 1)}
+
+fn composedAll(rooms: List<Tuple<String, Room>>, children: Map<String, Block>, done: Map<String, Block>) -> Result<Map<String, Block>, String>
+    ? "Every room deployed recursively, its plan filled with the children."
+    match rooms
+        [] -> Result.Ok(done)
+        [(name, room), ..rest] -> composedAll(rest, children, Map.set(done, name, Blocks.composite(room.plan, children)?))
+
+verify composedAll
+    composedAll([], {}, {}) => Result.Ok({})
+    composedAll([("a", Room(plan = [["b"]], floor = {}, size = 1))], {"b" => Block(links = {}, width = 3)}, {}) => Result.Ok({"a" => Block(links = {}, width = 3)})
+
+fn inputPath(args: List<String>) -> String
+    ? "The first CLI argument, or input.txt."
+    match args
+        [] -> "input.txt"
+        [path, .._] -> path
+
+verify inputPath
+    inputPath([]) => "input.txt"
+    inputPath(["example.txt"]) => "example.txt"
+
+fn main() -> Result<Unit, String>
+    ? "Reads the schematic and prints the fewest steps across the workshop after eight recursive expansions."
+    ! [Args.get, Console.print, Disk.readText]
+    text = Disk.readText(inputPath(Args.get()))?
+    Result.Ok(Console.print("Part 1: {shown(solve(text, 8))}"))
+
+fn shown(answer: Result<Int, String>) -> String
+    ? "The answer, or why there is none."
+    match answer
+        Result.Ok(value) -> "{value}"
+        Result.Err(why) -> why
+
+verify shown
+    shown(Result.Ok(7)) => "7"
+    shown(Result.Err("no")) => "no"

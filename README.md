@@ -31,6 +31,7 @@ If you're doing AoC yourself, solve the puzzles first and look here afterwards.
 | 9 | [Peaceful Parlor](https://adventofcode.com/2026/day/9) | ⭐⭐ | [day09/main.av](day09/main.av) |
 | 10 | [Icy Expanse](https://adventofcode.com/2026/day/10) | ⭐⭐ | [day10/main.av](day10/main.av) |
 | 11 | [Sprawling Warehouse](https://adventofcode.com/2026/day/11) | ⭐⭐ | [day11/main.av](day11/main.av) |
+| 12 | [Unfathomable Workshop](https://adventofcode.com/2026/day/12) | ⭐⭐ | [day12/main.av](day12/main.av) |
 
 ## Running
 

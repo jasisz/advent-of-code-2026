@@ -1,0 +1,208 @@
+module Rooms
+    intent =
+        "Advent of Code 2026, day 12: reading the workshop schematic and walking inside one mundane room."
+        "Every room type has a square plan of room names, used when it is deployed recursively, and a square layout of walls and floor with one door in the middle of each wall, used when it is deployed as it is."
+    exposes [Room, Door, parseSchematic, doorSteps, doors, distancesFromAny, example]
+    effects []
+
+type Door
+    North
+    East
+    South
+    West
+
+record Room
+    plan: List<List<String>>
+    floor: Map<Tuple<Int, Int>, Bool>
+    size: Int
+
+// ---- Parsing ----------------------------------------------------------------
+
+fn parseSchematic(text: String) -> Result<Map<String, Room>, String>
+    ? "Every room type of the schematic, by name."
+    grouped(nonEmpty(String.split(String.trim(text), "\n\n"), []), {})
+
+verify parseSchematic
+    parseSchematic("Room \"a\":\n\naa\naa\n\n#.\n.#\n") => Result.Ok({"a" => Room(plan = [["a", "a"], ["a", "a"]], floor = {(0, 1) => true, (1, 0) => true}, size = 2)})
+    parseSchematic("") => Result.Ok({})
+    parseSchematic("Room \"a\":\n\naa\naa") => Result.Err("room 'Room \"a\":' has no layout")
+    parseSchematic("Room \"a\":\n\naa\naa\n\n#.\n?#") => Result.Err("not a tile: '?'")
+
+fn nonEmpty(parts: List<String>, done: List<String>) -> List<String>
+    ? "The parts that are not blank, trimmed, in order."
+    match parts
+        [] -> List.reverse(done)
+        [part, ..rest] -> match String.trim(part)
+            "" -> nonEmpty(rest, done)
+            trimmed -> nonEmpty(rest, List.prepend(trimmed, done))
+
+verify nonEmpty
+    nonEmpty([], []) => []
+    nonEmpty([" a ", "", "\n", "b"], []) => ["a", "b"]
+
+fn grouped(parts: List<String>, rooms: Map<String, Room>) -> Result<Map<String, Room>, String>
+    ? "Reads the parts three at a time: the room's name, its plan and its layout."
+    match parts
+        [] -> Result.Ok(rooms)
+        [header, plan, layout, ..rest] -> grouped(rest, Map.set(rooms, nameOf(header)?, roomOf(plan, String.split(layout, "\n"))?))
+        [header, .._] -> Result.Err("room '{header}' has no layout")
+
+verify grouped
+    grouped([], {}) => Result.Ok({})
+    grouped(["Room \"b\":", "b", "."], {}) => Result.Ok({"b" => Room(plan = [["b"]], floor = {(0, 0) => true}, size = 1)})
+    grouped(["Room b:", "b", "."], {}) => Result.Err("not a room name: 'Room b:'")
+
+fn roomOf(plan: String, layout: List<String>) -> Result<Room, String>
+    ? "One room type from its plan and the lines of its layout."
+    Result.Ok(Room(plan = rowsOf(plan), floor = floorOf(layout, 0, {})?, size = List.len(layout)))
+
+verify roomOf
+    roomOf("ab\nba", ["#.", ".."]) => Result.Ok(Room(plan = [["a", "b"], ["b", "a"]], floor = {(0, 1) => true, (1, 0) => true, (1, 1) => true}, size = 2))
+    roomOf("a", ["x"]) => Result.Err("not a tile: 'x'")
+
+fn nameOf(header: String) -> Result<String, String>
+    ? "The name between the quotes of a line like Room \"T\":."
+    match String.split(header, "\"")
+        ["Room ", name, ":"] -> Result.Ok(name)
+        _ -> Result.Err("not a room name: '{header}'")
+
+verify nameOf
+    nameOf("Room \"T\":") => Result.Ok("T")
+    nameOf("") => Result.Err("not a room name: ''")
+
+fn rowsOf(text: String) -> List<List<String>>
+    ? "The plan as rows of room names."
+    charRows(String.split(text, "\n"), [])
+
+verify rowsOf
+    rowsOf("ab\ncd") => [["a", "b"], ["c", "d"]]
+
+fn charRows(lines: List<String>, done: List<List<String>>) -> List<List<String>>
+    ? "Each line split into its characters."
+    match lines
+        [] -> List.reverse(done)
+        [line, ..rest] -> charRows(rest, List.prepend(String.chars(String.trim(line)), done))
+
+verify charRows
+    charRows([], []) => []
+    charRows([" ab"], []) => [["a", "b"]]
+
+fn floorOf(lines: List<String>, row: Int, floor: Map<Tuple<Int, Int>, Bool>) -> Result<Map<Tuple<Int, Int>, Bool>, String>
+    ? "The floor tiles of the layout from row on."
+    match lines
+        [] -> Result.Ok(floor)
+        [line, ..rest] -> floorOf(rest, row + 1, floorRow(String.chars(String.trim(line)), row, 0, floor)?)
+
+verify floorOf
+    floorOf([], 0, {}) => Result.Ok({})
+    floorOf(["#.", ".#"], 0, {}) => Result.Ok({(0, 1) => true, (1, 0) => true})
+
+fn floorRow(tiles: List<String>, row: Int, col: Int, floor: Map<Tuple<Int, Int>, Bool>) -> Result<Map<Tuple<Int, Int>, Bool>, String>
+    ? "The floor tiles of one row from col on."
+    match tiles
+        [] -> Result.Ok(floor)
+        [tile, ..rest] -> match tile
+            "." -> floorRow(rest, row, col + 1, Map.set(floor, (row, col), true))
+            "#" -> floorRow(rest, row, col + 1, floor)
+            _ -> Result.Err("not a tile: '{tile}'")
+
+verify floorRow
+    floorRow([], 0, 0, {}) => Result.Ok({})
+    floorRow([".", "#", "."], 2, 0, {}) => Result.Ok({(2, 0) => true, (2, 2) => true})
+    floorRow(["x"], 0, 0, {}) => Result.Err("not a tile: 'x'")
+
+// ---- Inside one room --------------------------------------------------------
+
+fn doors() -> List<Door>
+    ? "The four doors, clockwise from the top."
+    [Door.North, Door.East, Door.South, Door.West]
+
+verify doors
+    List.len(doors()) => 4
+
+fn doorAt(door: Door, size: Int) -> Tuple<Int, Int>
+    ? "Where the door is: in the middle of its wall."
+    match door
+        Door.North -> (0, Int.div(size, 2))
+        Door.East -> (Int.div(size, 2), size - 1)
+        Door.South -> (size - 1, Int.div(size, 2))
+        Door.West -> (Int.div(size, 2), 0)
+
+verify doorAt
+    doorAt(Door.North, 5) => (0, 2)
+    doorAt(Door.East, 5) => (2, 4)
+    doorAt(Door.South, 5) => (4, 2)
+    doorAt(Door.West, 5) => (2, 0)
+
+fn doorSteps(room: Room, from: Door, to: Door) -> Option<Int>
+    ? "The fewest steps from one door of the room, deployed as it is, to another, if the floor connects them."
+    Map.get(distancesFrom(room.floor, doorAt(from, room.size)), doorAt(to, room.size))
+
+verify doorSteps
+    doorSteps(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true, (1, 0) => true}, size = 3), Door.North, Door.East) => Option.Some(2)
+    doorSteps(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true, (1, 0) => true}, size = 3), Door.North, Door.South) => Option.None
+
+fn distancesFrom(floor: Map<Tuple<Int, Int>, Bool>, start: Tuple<Int, Int>) -> Map<Tuple<Int, Int>, Int>
+    ? "How many steps it takes to walk from start to every floor tile it can reach; nothing is reached from a wall."
+    match Map.has(floor, start)
+        true -> spread(floor, [start], [], 0, {start => 0})
+        false -> {}
+
+fn distancesFromAny(floor: Map<Tuple<Int, Int>, Bool>, starts: List<Tuple<Int, Int>>) -> Map<Tuple<Int, Int>, Int>
+    ? "How many steps it takes to walk to every floor tile from the nearest of the starts, which are floor tiles."
+    spread(floor, starts, [], 0, startingAt(starts, {}))
+
+verify distancesFromAny
+    distancesFromAny({(0, 0) => true, (0, 1) => true, (0, 2) => true}, [(0, 0), (0, 2)]) => {(0, 0) => 0, (0, 1) => 1, (0, 2) => 0}
+
+fn startingAt(starts: List<Tuple<Int, Int>>, seen: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    ? "Every start, no steps away."
+    match starts
+        [] -> seen
+        [start, ..rest] -> startingAt(rest, Map.set(seen, start, 0))
+
+verify startingAt
+    startingAt([], {(1, 1) => 0}) => {(1, 1) => 0}
+    startingAt([(0, 0), (2, 2)], {}) => {(0, 0) => 0, (2, 2) => 0}
+
+verify distancesFrom
+    distancesFrom({(0, 0) => true, (0, 1) => true, (5, 5) => true}, (0, 0)) => {(0, 0) => 0, (0, 1) => 1}
+    distancesFrom({(0, 1) => true}, (0, 0)) => {}
+
+fn spread(floor: Map<Tuple<Int, Int>, Bool>, frontier: List<Tuple<Int, Int>>, next: List<Tuple<Int, Int>>, depth: Int, seen: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    ? "Breadth first: the frontier is depth steps away, next collects the tiles one step further."
+    match frontier
+        [] -> match next
+            [] -> seen
+            _ -> spread(floor, next, [], depth + 1, seen)
+        [spot, ..rest] -> reached(floor, rest, next, depth, seen, neighbours(spot))
+
+verify spread
+    spread({(0, 0) => true}, [], [], 4, {(0, 0) => 4}) => {(0, 0) => 4}
+    spread({(0, 0) => true, (0, 1) => true}, [(0, 0)], [], 0, {(0, 0) => 0}) => {(0, 0) => 0, (0, 1) => 1}
+
+fn reached(floor: Map<Tuple<Int, Int>, Bool>, frontier: List<Tuple<Int, Int>>, next: List<Tuple<Int, Int>>, depth: Int, seen: Map<Tuple<Int, Int>, Int>, candidates: List<Tuple<Int, Int>>) -> Map<Tuple<Int, Int>, Int>
+    ? "Marks the floor tiles among the candidates not seen yet as one step further than depth."
+    match candidates
+        [] -> spread(floor, frontier, next, depth, seen)
+        [spot, ..more] -> match Bool.and(Map.has(floor, spot), Map.has(seen, spot) == false)
+            true -> reached(floor, frontier, List.prepend(spot, next), depth, Map.set(seen, spot, depth + 1), more)
+            false -> reached(floor, frontier, next, depth, seen, more)
+
+verify reached
+    reached({(0, 0) => true, (0, 1) => true}, [], [], 0, {(0, 0) => 0}, [(0, 1), (0, 0), (9, 9)]) => {(0, 0) => 0, (0, 1) => 1}
+    reached({(0, 0) => true}, [], [], 0, {(0, 0) => 0}, []) => {(0, 0) => 0}
+
+fn neighbours(spot: Tuple<Int, Int>) -> List<Tuple<Int, Int>>
+    ? "The four tiles one step up, down, left or right."
+    match spot
+        (row, col) -> [(row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)]
+
+verify neighbours
+    neighbours((2, 5)) => [(1, 5), (3, 5), (2, 4), (2, 6)]
+
+// ---- Spec helpers -----------------------------------------------------------
+
+fn example() -> String
+    ? "Spec helper: the schematic from the puzzle's example."
+    "Room \"T\":\n\n92tt9\n2929t\nTTt2T\nttt29\n99t9t\n\n##.##\n##..#\n..#..\n#...#\n##.##\n\n\nRoom \"t\":\n\nt9tt9\n9t2tt\nt9t9t\ntt22t\n9tt29\n\n##.##\n##..#\n..#..\n#..##\n##.##\n\n\nRoom \"9\":\n\n92229\nttt9t\nt2ttt\nt9t29\n9tt9t\n\n##.##\n###.#\n..#..\n#.###\n##.##\n\n\nRoom \"2\":\n\n92299\n222t2\n222t2\n9t222\n29229\n\n##.##\n#..##\n..#..\n##..#\n##.##\n"

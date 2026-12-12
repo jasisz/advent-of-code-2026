@@ -1,0 +1,218 @@
+module Drawn
+    intent =
+        "Advent of Code 2026, day 12, spec helpers: the workshop drawn out tile by tile, to check the blocks against on small maps."
+        "Also the schematic seen in a mirror or upside down, which cannot change how far it is across."
+    exposes [crossingDrawn, mirrored, flipped]
+    effects []
+    depends [Rooms]
+
+// ---- Drawing the map --------------------------------------------------------
+
+fn crossingDrawn(text: String, expansions: Int) -> Result<Int, String>
+    ? "Spec helper: the fewest steps across room T, expanded and deployed, by walking the drawn map tile by tile."
+    acrossDrawn(Rooms.parseSchematic(text)?, expansions)
+
+verify crossingDrawn
+    crossingDrawn(Rooms.example(), 0) => Result.Ok(40)
+    crossingDrawn("", 0) => Result.Err("no room named 'T'")
+
+fn acrossDrawn(rooms: Map<String, Room>, expansions: Int) -> Result<Int, String>
+    ? "Spec helper: draws room T and walks from its left column to its right one."
+    match Map.get(rooms, "T")
+        Option.None -> Result.Err("no room named 'T'")
+        Option.Some(top) -> walkedAcross(floorOf(rooms, expanded(rooms, top.plan, expansions)?, top.size)?, top.size * List.len(top.plan) * widened(sizeOf(Map.values(rooms)), expansions, 1))
+
+verify acrossDrawn
+    acrossDrawn({}, 0) => Result.Err("no room named 'T'")
+
+fn widened(size: Int, expansions: Int, factor: Int) -> Int
+    ? "Spec helper: how many times wider that many expansions make the map, times factor."
+    match expansions <= 0
+        true -> factor
+        false -> widened(size, expansions - 1, factor * size)
+
+verify widened
+    widened(5, 0, 1) => 1
+    widened(5, 2, 1) => 25
+
+fn sizeOf(rooms: List<Room>) -> Int
+    ? "Spec helper: how many tiles wide the rooms are."
+    match rooms
+        [] -> 1
+        [room, .._] -> room.size
+
+verify sizeOf
+    sizeOf([]) => 1
+    sizeOf([Room(plan = [], floor = {}, size = 19)]) => 19
+
+fn expanded(rooms: Map<String, Room>, names: List<List<String>>, expansions: Int) -> Result<List<List<String>>, String>
+    ? "Spec helper: the map of room names after that many recursive expansions."
+    match expansions <= 0
+        true -> Result.Ok(names)
+        false -> expanded(rooms, expandedRows(rooms, names, [])?, expansions - 1)
+
+verify expanded
+    expanded({}, [["a"]], 0) => Result.Ok([["a"]])
+    expanded({}, [["a"]], 1) => Result.Err("no room named 'a'")
+
+fn expandedRows(rooms: Map<String, Room>, rows: List<List<String>>, done: List<List<String>>) -> Result<List<List<String>>, String>
+    ? "Spec helper: every name replaced by its plan."
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [row, ..rest] -> expandedRows(rooms, rest, sideBySide(plansOf(rooms, row, [])?, done))
+
+verify expandedRows
+    expandedRows({}, [], [["x"]]) => Result.Ok([["x"]])
+    expandedRows({"a" => Room(plan = [["a", "b"], ["c", "d"]], floor = {}, size = 2)}, [["a", "a"]], []) => Result.Ok([["a", "b", "a", "b"], ["c", "d", "c", "d"]])
+
+fn plansOf(rooms: Map<String, Room>, names: List<String>, done: List<List<List<String>>>) -> Result<List<List<List<String>>>, String>
+    ? "Spec helper: the plan of every named room, in order."
+    match names
+        [] -> Result.Ok(List.reverse(done))
+        [name, ..rest] -> match Map.get(rooms, name)
+            Option.None -> Result.Err("no room named '{name}'")
+            Option.Some(room) -> plansOf(rooms, rest, List.prepend(room.plan, done))
+
+verify plansOf
+    plansOf({}, [], []) => Result.Ok([])
+    plansOf({}, ["q"], []) => Result.Err("no room named 'q'")
+
+fn sideBySide(plans: List<List<List<String>>>, done: List<List<String>>) -> List<List<String>>
+    ? "Spec helper: the plans laid next to each other, their rows joined and added to done, last first."
+    match firstRows(plans, [], [])
+        Option.None -> done
+        Option.Some((row, rests)) -> sideBySide(rests, List.prepend(row, done))
+
+verify sideBySide
+    sideBySide([], []) => []
+    sideBySide([[["a"], ["b"]], [["c"], ["d"]]], []) => [["b", "d"], ["a", "c"]]
+
+fn firstRows(plans: List<List<List<String>>>, row: List<String>, rests: List<List<List<String>>>) -> Option<Tuple<List<String>, List<List<List<String>>>>>
+    ? "Spec helper: the first rows of the plans joined, and what is left of each plan, if they have rows left."
+    match plans
+        [] -> match row
+            [] -> Option.None
+            _ -> Option.Some((row, List.reverse(rests)))
+        [plan, ..more] -> match plan
+            [] -> Option.None
+            [first, ..rest] -> firstRows(more, List.concat(row, first), List.prepend(rest, rests))
+
+verify firstRows
+    firstRows([], [], []) => Option.None
+    firstRows([[]], [], []) => Option.None
+    firstRows([[["a"], ["b"]]], [], []) => Option.Some((["a"], [[["b"]]]))
+
+fn floorOf(rooms: Map<String, Room>, names: List<List<String>>, size: Int) -> Result<Map<Tuple<Int, Int>, Bool>, String>
+    ? "Spec helper: every floor tile of the map with each named room deployed as it is."
+    floorRows(rooms, names, size, 0, {})
+
+verify floorOf
+    floorOf({}, [], 5) => Result.Ok({})
+
+fn floorRows(rooms: Map<String, Room>, rows: List<List<String>>, size: Int, row: Int, floor: Map<Tuple<Int, Int>, Bool>) -> Result<Map<Tuple<Int, Int>, Bool>, String>
+    ? "Spec helper: the floor of the rows of rooms from row on."
+    match rows
+        [] -> Result.Ok(floor)
+        [names, ..rest] -> floorRows(rooms, rest, size, row + 1, floorRow(rooms, names, size, row * size, 0, floor)?)
+
+verify floorRows
+    floorRows({}, [], 3, 0, {}) => Result.Ok({})
+    floorRows({"a" => Room(plan = [], floor = {(0, 1) => true}, size = 2)}, [["a"], ["a"]], 2, 0, {}) => Result.Ok({(0, 1) => true, (2, 1) => true})
+
+fn floorRow(rooms: Map<String, Room>, names: List<String>, size: Int, down: Int, col: Int, floor: Map<Tuple<Int, Int>, Bool>) -> Result<Map<Tuple<Int, Int>, Bool>, String>
+    ? "Spec helper: the floor of one row of rooms, down tiles from the top, from col on."
+    match names
+        [] -> Result.Ok(floor)
+        [name, ..rest] -> match Map.get(rooms, name)
+            Option.None -> Result.Err("no room named '{name}'")
+            Option.Some(room) -> floorRow(rooms, rest, size, down, col + 1, shifted(Map.keys(room.floor), down, col * size, floor))
+
+verify floorRow
+    floorRow({}, [], 3, 0, 0, {}) => Result.Ok({})
+    floorRow({}, ["z"], 3, 0, 0, {}) => Result.Err("no room named 'z'")
+
+fn shifted(tiles: List<Tuple<Int, Int>>, down: Int, right: Int, floor: Map<Tuple<Int, Int>, Bool>) -> Map<Tuple<Int, Int>, Bool>
+    ? "Spec helper: adds the tiles moved down and right."
+    match tiles
+        [] -> floor
+        [(row, col), ..rest] -> shifted(rest, down, right, Map.set(floor, (row + down, col + right), true))
+
+verify shifted
+    shifted([], 1, 1, {}) => {}
+    shifted([(0, 1)], 5, 10, {}) => {(5, 11) => true}
+
+// ---- Walking the drawn map --------------------------------------------------
+
+fn walkedAcross(floor: Map<Tuple<Int, Int>, Bool>, side: Int) -> Result<Int, String>
+    ? "Spec helper: the fewest steps from a floor tile in the left column to one in the right column."
+    fewestAt(Map.entries(Rooms.distancesFromAny(floor, inColumn(Map.keys(floor), 0, []))), side - 1, Option.None)
+
+verify walkedAcross
+    walkedAcross({(0, 0) => true, (0, 1) => true, (0, 2) => true}, 3) => Result.Ok(2)
+    walkedAcross({(0, 0) => true, (0, 2) => true}, 3) => Result.Err("no way across")
+
+fn inColumn(tiles: List<Tuple<Int, Int>>, column: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "Spec helper: the tiles in the column."
+    match tiles
+        [] -> done
+        [(row, col), ..rest] -> match col == column
+            true -> inColumn(rest, column, List.prepend((row, col), done))
+            false -> inColumn(rest, column, done)
+
+verify inColumn
+    inColumn([], 0, []) => []
+    inColumn([(0, 0), (0, 1), (3, 0)], 0, []) => [(3, 0), (0, 0)]
+
+fn fewestAt(reached: List<Tuple<Tuple<Int, Int>, Int>>, column: Int, best: Option<Int>) -> Result<Int, String>
+    ? "Spec helper: the fewest steps to a tile in the column."
+    match reached
+        [] -> match best
+            Option.None -> Result.Err("no way across")
+            Option.Some(steps) -> Result.Ok(steps)
+        [((_, col), steps), ..rest] -> match col == column
+            true -> fewestAt(rest, column, Option.Some(Int.min(steps, Option.withDefault(best, steps))))
+            false -> fewestAt(rest, column, best)
+
+verify fewestAt
+    fewestAt([], 0, Option.None) => Result.Err("no way across")
+    fewestAt([((0, 2), 7), ((1, 2), 5), ((1, 1), 1)], 2, Option.None) => Result.Ok(5)
+
+// ---- Looking at the schematic differently -----------------------------------
+
+fn mirrored(text: String) -> String
+    ? "Spec helper: the schematic seen in a mirror: every plan and layout row read right to left."
+    String.join(mirroredLines(String.split(text, "\n"), []), "\n")
+
+verify mirrored
+    mirrored("Room \"T\":\n\nTa\naT\n\n#.\n..") => "Room \"T\":\n\naT\nTa\n\n.#\n.."
+
+fn mirroredLines(lines: List<String>, done: List<String>) -> List<String>
+    ? "Spec helper: every line but the room names reversed."
+    match lines
+        [] -> List.reverse(done)
+        [line, ..rest] -> match String.startsWith(line, "Room ")
+            true -> mirroredLines(rest, List.prepend(line, done))
+            false -> mirroredLines(rest, List.prepend(String.join(List.reverse(String.chars(line)), ""), done))
+
+verify mirroredLines
+    mirroredLines([], []) => []
+    mirroredLines(["Room \"ab\":", "ab"], []) => ["Room \"ab\":", "ba"]
+
+fn flipped(text: String) -> String
+    ? "Spec helper: the schematic upside down: the rows of every plan and layout in the other order."
+    String.join(flippedParts(String.split(text, "\n\n"), []), "\n\n")
+
+verify flipped
+    flipped("Room \"T\":\n\nTa\naT\n\n#.\n..") => "Room \"T\":\n\naT\nTa\n\n..\n#."
+
+fn flippedParts(parts: List<String>, done: List<String>) -> List<String>
+    ? "Spec helper: every part but the room names with its lines in the other order."
+    match parts
+        [] -> List.reverse(done)
+        [part, ..rest] -> match String.startsWith(String.trim(part), "Room ")
+            true -> flippedParts(rest, List.prepend(part, done))
+            false -> flippedParts(rest, List.prepend(String.join(List.reverse(String.split(part, "\n")), "\n"), done))
+
+verify flippedParts
+    flippedParts([], []) => []
+    flippedParts(["Room \"a\":", "a\nb"], []) => ["Room \"a\":", "b\na"]

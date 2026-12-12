@@ -1,0 +1,356 @@
+module Blocks
+    intent =
+        "Advent of Code 2026, day 12: what a deployed room looks like from outside."
+        "A block is a room deployed some number of levels deep; from outside, all that matters is where along its walls a path can get in and out, and how many steps it takes inside from one such place to another."
+    exposes [Block, mundane, composite, crossing]
+    effects []
+    depends [Rooms]
+
+decision KnowEachBlockOnlyByItsWalls
+    date = "2026-12-12"
+    reason =
+        "The final map is billions of rooms wide, but it is built from 36 room types, each deployed at a handful of levels."
+        "A path that crosses a block enters and leaves through doors in its walls, so a block is known well enough by the doors in its walls and the fewest steps inside between them."
+        "A block one level up is a grid of blocks: walking between the doors of its walls is a shortest path over the doors of its children, joined door to door with one step, so each level is built from the one below without ever drawing the map."
+        "Doors that lead nowhere else are dropped; in the schematic most rooms join only some of their doors, so few doors along a wall stay open."
+    chosen = "KnowEachBlockOnlyByItsWalls"
+    rejected = ["DrawTheWholeMap", "TreatEveryBlockAsOneRoom"]
+    impacts = [composite, crossing]
+
+record Port
+    wall: Door
+    along: Int
+
+// A spot is one door of one child in a grid of blocks.
+record Spot
+    row: Int
+    col: Int
+    port: Port
+
+record Grid
+    children: Map<Tuple<Int, Int>, Block>
+    side: Int
+    below: Int
+
+record Block
+    links: Map<Port, List<Tuple<Port, Int>>>
+    width: Int
+
+// ---- One room ---------------------------------------------------------------
+
+fn mundane(room: Room) -> Block
+    ? "A room deployed as it is: its doors that lead to another door, one room wide."
+    Block(links = roomLinks(room, Rooms.doors(), {}), width = 1)
+
+verify mundane
+    mundane(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true}, size = 3)) => Block(links = {Port(wall = Door.North, along = 0) => [(Port(wall = Door.East, along = 0), 2)], Port(wall = Door.East, along = 0) => [(Port(wall = Door.North, along = 0), 2)]}, width = 1)
+
+fn roomLinks(room: Room, froms: List<Door>, links: Map<Port, List<Tuple<Port, Int>>>) -> Map<Port, List<Tuple<Port, Int>>>
+    ? "For each door in froms, the other doors it leads to and in how many steps."
+    match froms
+        [] -> links
+        [from, ..rest] -> roomLinks(room, rest, linkedIfAny(links, Port(wall = from, along = 0), doorLinks(room, from, Rooms.doors(), [])))
+
+verify roomLinks
+    roomLinks(Room(plan = [], floor = {}, size = 1), [], {}) => {}
+    roomLinks(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true}, size = 3), [Door.East], {}) => {Port(wall = Door.East, along = 0) => [(Port(wall = Door.North, along = 0), 2)]}
+
+fn doorLinks(room: Room, from: Door, tos: List<Door>, done: List<Tuple<Port, Int>>) -> List<Tuple<Port, Int>>
+    ? "The doors among tos, other than from, that the floor joins to from, with the steps between."
+    match tos
+        [] -> List.reverse(done)
+        [to, ..rest] -> match to == from
+            true -> doorLinks(room, from, rest, done)
+            false -> match Rooms.doorSteps(room, from, to)
+                Option.None -> doorLinks(room, from, rest, done)
+                Option.Some(steps) -> doorLinks(room, from, rest, List.prepend((Port(wall = to, along = 0), steps), done))
+
+verify doorLinks
+    doorLinks(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true}, size = 3), Door.North, [], []) => []
+    doorLinks(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true}, size = 3), Door.North, Rooms.doors(), []) => [(Port(wall = Door.East, along = 0), 2)]
+    doorLinks(Room(plan = [], floor = {(0, 1) => true, (1, 1) => true, (1, 2) => true}, size = 3), Door.North, [Door.North, Door.South], []) => []
+
+fn linkedIfAny(links: Map<Port, List<Tuple<Port, Int>>>, port: Port, targets: List<Tuple<Port, Int>>) -> Map<Port, List<Tuple<Port, Int>>>
+    ? "The links with the port's targets, unless it has none, so that a door leading nowhere is left out."
+    match targets
+        [] -> links
+        _ -> Map.set(links, port, targets)
+
+verify linkedIfAny
+    linkedIfAny({}, Port(wall = Door.North, along = 0), []) => {}
+    linkedIfAny({}, Port(wall = Door.North, along = 0), [(Port(wall = Door.South, along = 0), 4)]) => {Port(wall = Door.North, along = 0) => [(Port(wall = Door.South, along = 0), 4)]}
+
+// ---- A grid of blocks -------------------------------------------------------
+
+fn composite(plan: List<List<String>>, children: Map<String, Block>) -> Result<Block, String>
+    ? "A room deployed recursively: its plan filled with the child blocks, joined door to door, seen from outside."
+    gridOf(placed(plan, children, 0, {})?, List.len(plan))
+
+verify composite
+    composite([["a", "a"], ["a", "a"]], {"a" => Block(links = {Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 3)], Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 3)]}, width = 1)}) => Result.Ok(Block(links = {Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 7)], Port(wall = Door.East, along = 1) => [(Port(wall = Door.West, along = 1), 7)], Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 7)], Port(wall = Door.West, along = 1) => [(Port(wall = Door.East, along = 1), 7)]}, width = 2))
+    composite([["b"]], {}) => Result.Err("no room named 'b'")
+
+fn gridOf(children: Map<Tuple<Int, Int>, Block>, side: Int) -> Result<Block, String>
+    ? "The block made of the placed children, which are all as wide as each other."
+    match Map.values(children)
+        [] -> Result.Err("an empty plan")
+        [child, .._] -> Result.Ok(outside(Grid(children = children, side = side, below = child.width)))
+
+verify gridOf
+    gridOf({}, 0) => Result.Err("an empty plan")
+
+fn outside(grid: Grid) -> Block
+    ? "The grid seen from outside: the doors in its walls, each with the other wall doors it leads to."
+    Block(links = outerLinks(grid, outerSpots(grid, Map.entries(grid.children), []), {}), width = grid.side * grid.below)
+
+verify outside
+    outside(Grid(children = {(0, 0) => Block(links = {}, width = 1)}, side = 1, below = 1)) => Block(links = {}, width = 1)
+
+fn placed(rows: List<List<String>>, children: Map<String, Block>, row: Int, grid: Map<Tuple<Int, Int>, Block>) -> Result<Map<Tuple<Int, Int>, Block>, String>
+    ? "The child block at every place of the plan, from row on."
+    match rows
+        [] -> Result.Ok(grid)
+        [names, ..rest] -> placed(rest, children, row + 1, placedRow(names, children, row, 0, grid)?)
+
+verify placed
+    placed([], {}, 0, {}) => Result.Ok({})
+    placed([["a"], ["a"]], {"a" => Block(links = {}, width = 1)}, 0, {}) => Result.Ok({(0, 0) => Block(links = {}, width = 1), (1, 0) => Block(links = {}, width = 1)})
+
+fn placedRow(names: List<String>, children: Map<String, Block>, row: Int, col: Int, grid: Map<Tuple<Int, Int>, Block>) -> Result<Map<Tuple<Int, Int>, Block>, String>
+    ? "The child blocks of one row of the plan, from col on."
+    match names
+        [] -> Result.Ok(grid)
+        [name, ..rest] -> match Map.get(children, name)
+            Option.None -> Result.Err("no room named '{name}'")
+            Option.Some(child) -> placedRow(rest, children, row, col + 1, Map.set(grid, (row, col), child))
+
+verify placedRow
+    placedRow([], {}, 0, 0, {}) => Result.Ok({})
+    placedRow(["a", "b"], {"a" => Block(links = {}, width = 1)}, 0, 0, {}) => Result.Err("no room named 'b'")
+
+fn outerSpots(grid: Grid, entries: List<Tuple<Tuple<Int, Int>, Block>>, done: List<Tuple<Spot, Port>>) -> List<Tuple<Spot, Port>>
+    ? "Every child door that lies in the grid's own wall, with the door of the grid it is."
+    match entries
+        [] -> done
+        [((row, col), child), ..rest] -> outerSpots(grid, rest, outerOf(grid, row, col, Map.keys(child.links), done))
+
+verify outerSpots
+    outerSpots(Grid(children = {}, side = 1, below = 1), [], []) => []
+    outerSpots(Grid(children = {}, side = 2, below = 1), [((0, 1), Block(links = {Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 3)], Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 3)]}, width = 1))], []) => [(Spot(row = 0, col = 1, port = Port(wall = Door.East, along = 0)), Port(wall = Door.East, along = 0))]
+
+fn outerOf(grid: Grid, row: Int, col: Int, ports: List<Port>, done: List<Tuple<Spot, Port>>) -> List<Tuple<Spot, Port>>
+    ? "Adds the ports of one child that lie in the grid's wall."
+    match ports
+        [] -> done
+        [port, ..rest] -> match outer(grid, row, col, port)
+            Option.None -> outerOf(grid, row, col, rest, done)
+            Option.Some(wallPort) -> outerOf(grid, row, col, rest, List.prepend((Spot(row = row, col = col, port = port), wallPort), done))
+
+verify outerOf
+    outerOf(Grid(children = {}, side = 2, below = 3), 1, 0, [Port(wall = Door.West, along = 2), Port(wall = Door.East, along = 2)], []) => [(Spot(row = 1, col = 0, port = Port(wall = Door.West, along = 2)), Port(wall = Door.West, along = 5))]
+    outerOf(Grid(children = {}, side = 2, below = 3), 1, 0, [], []) => []
+
+fn outer(grid: Grid, row: Int, col: Int, port: Port) -> Option<Port>
+    ? "The door of the grid that a child's door is, if it lies in the grid's wall."
+    match port.wall
+        Door.West -> outerAlong(col == 0, port.wall, row * grid.below + port.along)
+        Door.East -> outerAlong(col == grid.side - 1, port.wall, row * grid.below + port.along)
+        Door.North -> outerAlong(row == 0, port.wall, col * grid.below + port.along)
+        Door.South -> outerAlong(row == grid.side - 1, port.wall, col * grid.below + port.along)
+
+verify outer
+    outer(Grid(children = {}, side = 2, below = 3), 1, 1, Port(wall = Door.West, along = 1)) => Option.None
+    outer(Grid(children = {}, side = 2, below = 3), 1, 1, Port(wall = Door.East, along = 1)) => Option.Some(Port(wall = Door.East, along = 4))
+    outer(Grid(children = {}, side = 2, below = 3), 0, 1, Port(wall = Door.North, along = 2)) => Option.Some(Port(wall = Door.North, along = 5))
+    outer(Grid(children = {}, side = 2, below = 3), 1, 0, Port(wall = Door.South, along = 0)) => Option.Some(Port(wall = Door.South, along = 0))
+
+fn outerAlong(inWall: Bool, wall: Door, along: Int) -> Option<Port>
+    ? "The grid's door at along in wall, if the child's door is in that wall at all."
+    match inWall
+        true -> Option.Some(Port(wall = wall, along = along))
+        false -> Option.None
+
+verify outerAlong
+    outerAlong(false, Door.West, 1) => Option.None
+    outerAlong(true, Door.West, 1) => Option.Some(Port(wall = Door.West, along = 1))
+
+fn outerLinks(grid: Grid, outers: List<Tuple<Spot, Port>>, links: Map<Port, List<Tuple<Port, Int>>>) -> Map<Port, List<Tuple<Port, Int>>>
+    ? "For each door in the grid's wall, the other wall doors it leads to and the fewest steps there."
+    linkedFrom(grid, outers, outers, links)
+
+verify outerLinks
+    outerLinks(Grid(children = {}, side = 1, below = 1), [], {}) => {}
+
+fn linkedFrom(grid: Grid, pending: List<Tuple<Spot, Port>>, outers: List<Tuple<Spot, Port>>, links: Map<Port, List<Tuple<Port, Int>>>) -> Map<Port, List<Tuple<Port, Int>>>
+    ? "Links each pending wall door to the others it reaches."
+    match pending
+        [] -> links
+        [(spot, port), ..rest] -> linkedFrom(grid, rest, outers, linkedIfAny(links, port, reachedOuters(spot, outers, shortest(grid, spot), [])))
+
+verify linkedFrom
+    linkedFrom(Grid(children = {}, side = 1, below = 1), [], [], {}) => {}
+    linkedFrom(Grid(children = {(0, 0) => Block(links = {Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 3)], Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 3)]}, width = 1)}, side = 1, below = 1), [(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), Port(wall = Door.West, along = 0))], [(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), Port(wall = Door.West, along = 0)), (Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), Port(wall = Door.East, along = 0))], {}) => {Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 3)]}
+
+fn reachedOuters(start: Spot, outers: List<Tuple<Spot, Port>>, best: Map<Spot, Int>, done: List<Tuple<Port, Int>>) -> List<Tuple<Port, Int>>
+    ? "The wall doors, other than start, that the walk from start reaches, and in how many steps."
+    match outers
+        [] -> List.reverse(done)
+        [(spot, port), ..rest] -> match spot == start
+            true -> reachedOuters(start, rest, best, done)
+            false -> match Map.get(best, spot)
+                Option.None -> reachedOuters(start, rest, best, done)
+                Option.Some(steps) -> reachedOuters(start, rest, best, List.prepend((port, steps), done))
+
+verify reachedOuters
+    reachedOuters(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), [], {}, []) => []
+    reachedOuters(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), [(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), Port(wall = Door.West, along = 0)), (Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), Port(wall = Door.East, along = 0)), (Spot(row = 0, col = 0, port = Port(wall = Door.North, along = 0)), Port(wall = Door.North, along = 0))], {Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)) => 6}, []) => [(Port(wall = Door.East, along = 0), 6)]
+
+// ---- Shortest walks inside a grid -------------------------------------------
+
+fn shortest(grid: Grid, start: Spot) -> Map<Spot, Int>
+    ? "The fewest steps from start to every child door it can reach, inside the grid."
+    searched(grid, {0 => [start]}, {start => 0})
+
+verify shortest
+    shortest(Grid(children = {(0, 0) => Block(links = {}, width = 1)}, side = 1, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 0}
+
+fn searched(grid: Grid, queue: Map<Int, List<Spot>>, best: Map<Spot, Int>) -> Map<Spot, Int>
+    ? "Dijkstra: settles the nearest spot in the queue, then the rest."
+    match Map.keys(queue)
+        [] -> best
+        [steps, .._] -> popped(grid, queue, steps, Option.withDefault(Map.get(queue, steps), []), best)
+
+verify searched
+    searched(Grid(children = {}, side = 1, below = 1), {}, {}) => {}
+
+fn popped(grid: Grid, queue: Map<Int, List<Spot>>, steps: Int, bucket: List<Spot>, best: Map<Spot, Int>) -> Map<Spot, Int>
+    ? "Takes one spot that is steps away out of the queue and walks on from it, unless a shorter walk got there first."
+    match bucket
+        [] -> searched(grid, Map.remove(queue, steps), best)
+        [spot, ..rest] -> match Map.get(best, spot) == Option.Some(steps)
+            true -> relaxed(grid, moves(grid, spot), steps, Map.set(queue, steps, rest), best)
+            false -> searched(grid, Map.set(queue, steps, rest), best)
+
+verify popped
+    popped(Grid(children = {}, side = 1, below = 1), {3 => []}, 3, [], {}) => {}
+    popped(Grid(children = {}, side = 1, below = 1), {3 => [Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))]}, 3, [Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))], {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1}) => {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1}
+
+fn relaxed(grid: Grid, next: List<Tuple<Spot, Int>>, steps: Int, queue: Map<Int, List<Spot>>, best: Map<Spot, Int>) -> Map<Spot, Int>
+    ? "Queues every next spot that this walk reaches sooner than any before it."
+    match next
+        [] -> searched(grid, queue, best)
+        [(spot, cost), ..rest] -> reachedIn(grid, rest, steps, queue, best, spot, steps + cost)
+
+fn reachedIn(grid: Grid, rest: List<Tuple<Spot, Int>>, steps: Int, queue: Map<Int, List<Spot>>, best: Map<Spot, Int>, spot: Spot, total: Int) -> Map<Spot, Int>
+    ? "Records that spot can be reached in total steps, if no walk found so far is as short, then relaxes the rest."
+    match improves(Map.get(best, spot), total)
+        true -> relaxed(grid, rest, steps, filed(queue, total, spot), Map.set(best, spot, total))
+        false -> relaxed(grid, rest, steps, queue, best)
+
+verify reachedIn
+    reachedIn(Grid(children = {}, side = 1, below = 1), [], 0, {}, {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1}, Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), 4) => {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1}
+    reachedIn(Grid(children = {}, side = 1, below = 1), [], 0, {}, {}, Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), 4) => {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 4}
+
+verify relaxed
+    relaxed(Grid(children = {}, side = 1, below = 1), [], 0, {}, {}) => {}
+    relaxed(Grid(children = {}, side = 1, below = 1), [(Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), 2), (Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), 5)], 0, {}, {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1}) => {Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)) => 1, Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)) => 2}
+
+fn improves(known: Option<Int>, steps: Int) -> Bool
+    ? "Whether steps beats the fewest steps known so far, if any."
+    match known
+        Option.None -> true
+        Option.Some(old) -> steps < old
+
+verify improves
+    improves(Option.None, 9) => true
+    improves(Option.Some(9), 9) => false
+    improves(Option.Some(9), 8) => true
+
+fn filed(queue: Map<Int, List<Spot>>, steps: Int, spot: Spot) -> Map<Int, List<Spot>>
+    ? "The queue with spot waiting among those steps away."
+    Map.set(queue, steps, List.prepend(spot, Option.withDefault(Map.get(queue, steps), [])))
+
+verify filed
+    filed({}, 2, Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => {2 => [Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))]}
+    filed({2 => [Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))]}, 2, Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0))) => {2 => [Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))]}
+
+fn moves(grid: Grid, spot: Spot) -> List<Tuple<Spot, Int>>
+    ? "Where one walk can go next from a child's door: through the child to its other doors, or one step through the door into the neighbour."
+    match Map.get(grid.children, (spot.row, spot.col))
+        Option.None -> []
+        Option.Some(child) -> through(spot, Option.withDefault(Map.get(child.links, spot.port), []), across(grid, spot), [])
+
+verify moves
+    moves(Grid(children = {}, side = 1, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => []
+    moves(Grid(children = {(0, 0) => Block(links = {Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 3)]}, width = 1), (0, 1) => Block(links = {Port(wall = Door.West, along = 0) => [(Port(wall = Door.North, along = 0), 3)]}, width = 1)}, side = 2, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0))) => [(Spot(row = 0, col = 1, port = Port(wall = Door.West, along = 0)), 1), (Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), 3)]
+
+fn through(spot: Spot, targets: List<Tuple<Port, Int>>, done: List<Tuple<Spot, Int>>, more: List<Tuple<Spot, Int>>) -> List<Tuple<Spot, Int>>
+    ? "Adds the child's other doors that its door leads to."
+    match targets
+        [] -> List.concat(done, List.reverse(more))
+        [(port, steps), ..rest] -> through(spot, rest, done, List.prepend((Spot(row = spot.row, col = spot.col, port = port), steps), more))
+
+verify through
+    through(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), [], [], []) => []
+    through(Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0)), [(Port(wall = Door.East, along = 0), 4)], [], []) => [(Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), 4)]
+
+fn across(grid: Grid, spot: Spot) -> List<Tuple<Spot, Int>>
+    ? "The door of the neighbouring child right behind this door, one step away, if that child has it open."
+    match spot.port.wall
+        Door.West -> facing(grid, Spot(row = spot.row, col = spot.col - 1, port = Port(wall = Door.East, along = spot.port.along)))
+        Door.East -> facing(grid, Spot(row = spot.row, col = spot.col + 1, port = Port(wall = Door.West, along = spot.port.along)))
+        Door.North -> facing(grid, Spot(row = spot.row - 1, col = spot.col, port = Port(wall = Door.South, along = spot.port.along)))
+        Door.South -> facing(grid, Spot(row = spot.row + 1, col = spot.col, port = Port(wall = Door.North, along = spot.port.along)))
+
+verify across
+    across(Grid(children = {}, side = 1, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => []
+    across(Grid(children = {(1, 0) => Block(links = {Port(wall = Door.North, along = 0) => []}, width = 1)}, side = 2, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.South, along = 0))) => [(Spot(row = 1, col = 0, port = Port(wall = Door.North, along = 0)), 1)]
+    across(Grid(children = {(0, 0) => Block(links = {}, width = 1)}, side = 2, below = 1), Spot(row = 1, col = 0, port = Port(wall = Door.North, along = 0))) => []
+    across(Grid(children = {(0, 0) => Block(links = {Port(wall = Door.East, along = 0) => []}, width = 1)}, side = 2, below = 1), Spot(row = 0, col = 1, port = Port(wall = Door.West, along = 0))) => [(Spot(row = 0, col = 0, port = Port(wall = Door.East, along = 0)), 1)]
+
+fn facing(grid: Grid, spot: Spot) -> List<Tuple<Spot, Int>>
+    ? "The spot one step away, if a child stands there with that door open."
+    match Map.get(grid.children, (spot.row, spot.col))
+        Option.None -> []
+        Option.Some(child) -> match Map.has(child.links, spot.port)
+            true -> [(spot, 1)]
+            false -> []
+
+verify facing
+    facing(Grid(children = {}, side = 1, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => []
+    facing(Grid(children = {(0, 0) => Block(links = {}, width = 1)}, side = 1, below = 1), Spot(row = 0, col = 0, port = Port(wall = Door.West, along = 0))) => []
+
+// ---- Crossing ---------------------------------------------------------------
+
+fn crossing(block: Block) -> Option<Int>
+    ? "The fewest steps from a door in the block's left wall to one in its right wall."
+    fewestAcross(Map.entries(block.links), Option.None)
+
+verify crossing
+    crossing(Block(links = {}, width = 1)) => Option.None
+    crossing(Block(links = {Port(wall = Door.West, along = 0) => [(Port(wall = Door.East, along = 0), 3)], Port(wall = Door.East, along = 0) => [(Port(wall = Door.West, along = 0), 3)]}, width = 1)) => Option.Some(3)
+
+fn fewestAcross(entries: List<Tuple<Port, List<Tuple<Port, Int>>>>, best: Option<Int>) -> Option<Int>
+    ? "The fewest steps over every left wall door's links to right wall doors."
+    match entries
+        [] -> best
+        [(port, targets), ..rest] -> match port.wall
+            Door.West -> fewestAcross(rest, toEast(targets, best))
+            _ -> fewestAcross(rest, best)
+
+verify fewestAcross
+    fewestAcross([], Option.Some(3)) => Option.Some(3)
+    fewestAcross([], Option.None) => Option.None
+    fewestAcross([(Port(wall = Door.West, along = 0), [(Port(wall = Door.East, along = 2), 9), (Port(wall = Door.North, along = 0), 1)]), (Port(wall = Door.East, along = 2), [(Port(wall = Door.West, along = 0), 9)])], Option.None) => Option.Some(9)
+
+fn toEast(targets: List<Tuple<Port, Int>>, best: Option<Int>) -> Option<Int>
+    ? "The fewest steps to a right wall door among the targets, or best if that is fewer."
+    match targets
+        [] -> best
+        [(port, steps), ..rest] -> match Bool.and(port.wall == Door.East, improves(best, steps))
+            true -> toEast(rest, Option.Some(steps))
+            false -> toEast(rest, best)
+
+verify toEast
+    toEast([], Option.None) => Option.None
+    toEast([(Port(wall = Door.East, along = 0), 5), (Port(wall = Door.East, along = 1), 7)], Option.Some(6)) => Option.Some(5)
